@@ -3,8 +3,9 @@ import { CheckCircle, AlertTriangle, Loader2, Headset, ShieldAlert, SearchX, His
 import type { Patient } from "../types";
 import { Card } from "../components/shared";
 import { subscribeSessionResult } from "../db";
+import { pacienteDeSesion, sesionCoincideConEsperado, TEXTO_SESION_AMBIGUA } from "../patientIdentity";
 import {
-  buildResultsView, deriveResultsStatus, isPatientMismatch, pickSessionDoc, NOT_AVAILABLE,
+  buildResultsView, deriveResultsStatus, pickSessionDoc, NOT_AVAILABLE,
   type ResultsTarget,
 } from "../utils/resultsView";
 
@@ -63,12 +64,15 @@ export function ResultsPage({ target, patients, expectedPatientId, expectResult 
     error: current?.error ?? (timedOutKey === key && current === null ? { code: "timeout" } : null),
     found: picked !== null,
     expectResult,
-    patientMismatch: picked ? isPatientMismatch(picked.doc, expectedPatientId) : false,
+    patientMismatch: picked && expectedPatientId ? !sesionCoincideConEsperado(patients, picked.doc.patientId, expectedPatientId) : false,
   });
   const view = status === "ready" && picked ? buildResultsView(picked.doc) : null;
-  const patientName = view
-    ? (patients.find(p => String(p.id) === view.patientId)?.name ?? (view.patientNameStored || "Paciente no identificado"))
-    : "";
+  // Atribución con la resolución completa (pid, id antiguo, ambigüedad): una identidad ambigua no se asigna a nadie.
+  const atribucion = view ? pacienteDeSesion(patients, view.patientId) : null;
+  const patientName = !view ? ""
+    : atribucion?.estado === "ambigua" ? TEXTO_SESION_AMBIGUA
+    : atribucion?.estado === "asignada" ? atribucion.paciente.name
+    : (view.patientNameStored || "Paciente no identificado");
 
   const actions = (
     <div className="flex items-center gap-3 justify-end mt-6">

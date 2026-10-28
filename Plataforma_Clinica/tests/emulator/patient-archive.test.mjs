@@ -296,8 +296,28 @@ describe('PR5c-3c archivado lógico (servicio) y asignaciones duplicadas', () =>
     const sesiones = (await getDocs(collection(FA.db, 'sesiones'))).docs.map((d) => ({ ...d.data(), id: d.id }));
     const out = Object.fromEntries(I.reescribirSesiones(sesiones, pacientes).map((s) => [s.id, s]));
     assert.equal(out.sa.identidadAmbigua, true);
-    assert.equal(out.sa.patientId, PID, 'no se reasigna a ninguno de los dos');
+    assert.equal(out.sa.patientId, '', 'queda sin asignar: no se reasigna a ninguno de los dos');
+    assert.equal(out.sa.patientIdAmbiguo, PID);
+    assert.deepEqual(I.sesionesDePaciente(Object.values(out), 'amb-a'), [], 'ni el perfil de A ni el de B la reciben');
+    assert.deepEqual(I.sesionesDePaciente(Object.values(out), 'amb-b'), []);
+    assert.deepEqual(I.sesionesDePaciente(Object.values(out), 'ok-c').map((s) => s.id), ['sb']);
+    assert.equal(I.contarSesionesAmbiguas(Object.values(out)), 1);
     assert.equal(out.sb.patientId, 'ok-c');
     assert.equal(I.resolverIdentificadorSesion(pacientes, PID).tipo, 'ambiguo');
+  });
+  it('4b. pid_e_id_coinciden con datos reales: la sesión no se atribuye al paciente cuyo id coincide con el pid de otro', async () => {
+    const PID = 'pidxxxxxxxxxxxxxxxxx79';
+    await aDb.doc('pacientes/amb-d').set(paciente('amb-d', { pid: PID, alias: 'P-001', aliasNum: 1 }));
+    await aDb.doc(`pacientes/${PID}`).set(paciente(PID)); // su id de Firestore ES el pid de amb-d
+    await aDb.doc('sesiones/sx').set({ patientId: PID, gameId: 'gems', score: 1 });
+    await aDb.doc('sesiones/sl').set({ patientId: PID, gameId: 'gems', score: 2, fromVR: false }); // misma cadena, mismo caso
+    const pacientes = (await getDocs(collection(FA.db, 'pacientes'))).docs.map((d) => ({ ...d.data(), id: d.id }));
+    const sesiones = (await getDocs(collection(FA.db, 'sesiones'))).docs.map((d) => ({ ...d.data(), id: d.id }));
+    assert.equal(I.resolverIdentificadorSesion(pacientes, PID).motivo, 'pid_e_id_coinciden');
+    const out = I.reescribirSesiones(sesiones, pacientes);
+    assert.equal(out.every((x) => x.identidadAmbigua === true && x.patientId === ''), true);
+    assert.deepEqual(I.sesionesDePaciente(out, PID), [], 'el paciente cuyo id coincide NO la recibe en su perfil');
+    assert.deepEqual(I.sesionesDePaciente(out, 'amb-d'), [], 'ni el paciente que posee el pid');
+    assert.equal(I.contarSesionesAmbiguas(out), 2);
   });
 });

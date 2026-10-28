@@ -67,6 +67,8 @@ export type DurationSource = "unit" | "time_elapsed" | "fromVR" | "web_legacy" |
 export interface HistorySession {
   id: string;
   patientId: string;
+  /** true si la identidad del paciente es ambigua (no se atribuye a nadie; ver patientIdentity.reescribirSesiones). */
+  identidadAmbigua: boolean;
   /** Epoch ms o null si la fecha no se pudo interpretar. */
   dateMs: number | null;
   dateLabel: string;
@@ -276,6 +278,7 @@ export function normalizeSession(raw: Raw): HistorySession {
   return {
     id: String(raw.id ?? ""),
     patientId: String(raw.patientId ?? ""),
+    identidadAmbigua: raw.identidadAmbigua === true,
     dateMs,
     dateLabel: dateMs === null ? "—" : new Date(dateMs).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }),
     game: str(raw.game) || "—",
@@ -343,7 +346,7 @@ export function normalizeAll(raws: Raw[]): HistorySession[] {
 export function selectPatientSessions(raws: Raw[], patientId: string | null | undefined): HistorySession[] {
   if (patientId === null || patientId === undefined) return [];
   const pid = String(patientId);
-  return sortSessionsDesc(raws.filter(r => String(r.patientId ?? "") === pid).map(normalizeSession));
+  return sortSessionsDesc(raws.filter(r => r.identidadAmbigua !== true && String(r.patientId ?? "") === pid).map(normalizeSession));
 }
 
 /** Filtro por rango. Las sesiones sin fecha interpretable solo salen en "all". */

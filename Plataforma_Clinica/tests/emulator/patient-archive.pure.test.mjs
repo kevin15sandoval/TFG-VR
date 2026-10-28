@@ -132,14 +132,16 @@ describe('reescribirPatientId con ambigüedad y reescribirSesiones', () => {
     assert.equal(out[2], ses[2]);
     assert.equal(out[3], ses[3]);
     assert.equal(out[4].identidadAmbigua, true);
-    assert.equal(out[4].patientId, PID3);
+    assert.equal(out[4].patientId, '', 'queda sin asignar (ya no conserva un identificador que otro paciente pueda reclamar)');
+    assert.equal(out[4].patientIdAmbiguo, PID3);
     assert.equal(ses[1].patientId, PID2, 'no muta el original');
   });
   it('reescribirSesiones: pid_e_id_coinciden tampoco se resuelve; queda marcada', () => {
     const l = [P('a1', PID1), P(PID1)];
     const out = I.reescribirSesiones([{ id: 'x', patientId: PID1 }], l);
     assert.equal(out[0].identidadAmbigua, true);
-    assert.equal(out[0].patientId, PID1);
+    assert.equal(out[0].patientId, '');
+    assert.equal(out[0].patientIdAmbiguo, PID1);
   });
 });
 

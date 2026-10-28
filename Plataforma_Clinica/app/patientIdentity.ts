@@ -407,6 +407,8 @@ export interface SesionConPatientId {
  * Si no hay patientId, no es un pid conocido o es el id de Firestore de una sesión antigua, devuelve la MISMA
  * sesión sin cambios (sin migrar nada). Si se pasa `pidsAmbiguos` y el pid está en él, devuelve una COPIA marcada
  * `identidadAmbigua: true` con el patientId original: no se asigna a ningún paciente.
+ * @deprecated Sin usos vivos en la app (solo pruebas): `reescribirSesiones` es la API vigente y la única que deja la
+ * sesión ambigua realmente sin asignar (aquí conserva el patientId original). No usar en código nuevo.
  */
 export function reescribirPatientId<S extends SesionConPatientId>(
   sesion: S,
@@ -421,22 +423,69 @@ export function reescribirPatientId<S extends SesionConPatientId>(
   return { ...sesion, patientId: p.id, patientIdPid: pid };
 }
 
+/** Texto de UI para una sesión cuya identidad es ambigua: nunca se atribuye a ningún paciente. */
+export const TEXTO_SESION_AMBIGUA = "Sesión con identidad ambigua (sin asignar)";
+
 /**
  * Reescribe una lista de sesiones con la resolución COMPLETA (pid, id de Firestore y ambigüedad cruzada):
- *   pid -> copia con patientId = id del paciente (+ patientIdPid); ambiguo -> copia con identidadAmbigua: true;
+ *   pid -> copia con patientId = id del paciente (+ patientIdPid);
+ *   ambiguo -> copia SIN ASIGNAR: patientId = "" (así ninguna comparación por id puede atribuirla a un paciente, ni
+ *     siquiera en pid_e_id_coinciden, donde el patientId original ES el id de otro paciente), identidadAmbigua = true y
+ *     el identificador original solo como traza en patientIdAmbiguo (opaco; no es un dato personal);
  *   legado, vacío e inexistente -> la MISMA sesión (sin migrar). No muta nada ni consulta Firestore.
  */
 export function reescribirSesiones<S extends SesionConPatientId, P extends PacienteConIdentidad>(
   sesiones: readonly S[],
   pacientes: Iterable<P>,
-): Array<S & { patientIdPid?: string; identidadAmbigua?: true }> {
+): Array<S & { patientIdPid?: string; identidadAmbigua?: true; patientIdAmbiguo?: string }> {
   const resolver = crearResolutorPacientes(pacientes);
   return sesiones.map((s) => {
     const r = resolver(s?.patientId);
     if (r.tipo === "pid") return { ...s, patientId: r.paciente.id, patientIdPid: s.patientId as string };
-    if (r.tipo === "ambiguo") return { ...s, identidadAmbigua: true as const };
+    if (r.tipo === "ambiguo") return { ...s, patientId: "", patientIdAmbiguo: s.patientId as string, identidadAmbigua: true as const };
     return s;
   });
+}
+
+/** true si la sesión fue marcada como de identidad ambigua por reescribirSesiones. */
+export function esSesionAmbigua(s: unknown): boolean {
+  return typeof s === "object" && s !== null && (s as { identidadAmbigua?: unknown }).identidadAmbigua === true;
+}
+
+/** Nº de sesiones sin asignar por identidad ambigua (aviso mínimo de la UI). */
+export function contarSesionesAmbiguas(sesiones: readonly unknown[]): number {
+  return sesiones.reduce<number>((n, s) => n + (esSesionAmbigua(s) ? 1 : 0), 0);
+}
+
+/**
+ * Sesiones atribuibles a un paciente (igualdad EXACTA de id, sin aproximar). Excluye siempre las ambiguas, aunque
+ * conservaran un patientId; un id vacío o nulo no atribuye nada.
+ */
+export function sesionesDePaciente<S extends SesionConPatientId>(sesiones: readonly S[], pacienteId: unknown): S[] {
+  if (typeof pacienteId !== "string" || pacienteId === "") return [];
+  return sesiones.filter((s) => !esSesionAmbigua(s) && s?.patientId === pacienteId);
+}
+
+/** Atribución del patientId CRUDO de un documento de sesión (p. ej. el que lee ResultsPage de Firestore). */
+export type AtribucionSesion<P> = { estado: "asignada"; paciente: P } | { estado: "ambigua" } | { estado: "sin_paciente" };
+
+export function pacienteDeSesion<P extends PacienteConIdentidad>(pacientes: Iterable<P>, identificador: unknown): AtribucionSesion<P> {
+  const r = resolverIdentificadorSesion(pacientes, identificador);
+  if (r.tipo === "pid" || r.tipo === "legado") return { estado: "asignada", paciente: r.paciente };
+  if (r.tipo === "ambiguo") return { estado: "ambigua" };
+  return { estado: "sin_paciente" };
+}
+
+/**
+ * ¿El documento de sesión (patientId crudo) corresponde al paciente esperado (id de Firestore)? pid/legado se comparan
+ * con el id del paciente resuelto; una identidad ambigua NO coincide con nadie; vacío/inexistente: igualdad exacta
+ * del texto (comportamiento anterior).
+ */
+export function sesionCoincideConEsperado<P extends PacienteConIdentidad>(pacientes: Iterable<P>, patientIdCrudo: unknown, esperadoId: string): boolean {
+  const a = pacienteDeSesion(pacientes, patientIdCrudo);
+  if (a.estado === "asignada") return a.paciente.id === esperadoId;
+  if (a.estado === "ambigua") return false;
+  return String(patientIdCrudo ?? "") === String(esperadoId);
 }
 
 // ── Contrato de privacidad: lo único que ve la Quest ──────────────────────────

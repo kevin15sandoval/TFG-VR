@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { logout } from "./auth";
-import { pacienteArchivado, reescribirSesiones } from "./patientIdentity";
+import { pacienteArchivado, reescribirSesiones, sesionesDePaciente, contarSesionesAmbiguas, TEXTO_SESION_AMBIGUA } from "./patientIdentity";
 import {
   LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -780,6 +780,7 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
   const totalDuration = useMemo(() => sumDuration(normalizedSessions), [normalizedSessions]);
   const avgProgress = patients.length ? Math.round(patients.reduce((a, p) => a + p.progress, 0) / patients.length) : 0;
   const recentSessions = normalizedSessions.slice(0, 5);
+  const ambiguas = useMemo(() => contarSesionesAmbiguas(sessions), [sessions]);
 
   const stats = [
     { label: "Pacientes activos", value: String(activeCount), Icon: Users, iconBg: "bg-blue-100", iconColor: "text-blue-600", trend: `${patients.length} total` },
@@ -858,11 +859,13 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {recentSessions.map(s => {
-                    const pat = patients.find(p => p.id === s.patientId);
-                    if (!pat) return null;
+                    const pat = s.identidadAmbigua ? undefined : patients.find(p => p.id === s.patientId);
+                    if (!pat && !s.identidadAmbigua) return null;
                     return (
                       <tr key={s.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-4 py-3"><div className="flex items-center gap-2.5"><AvatarIcon initials={pat.initials} colorIdx={pat.colorIdx} size="sm" /><span className="font-medium text-slate-700 text-xs truncate max-w-[100px]">{pat.name.split(" ")[0]} {pat.name.split(" ")[1]}</span></div></td>
+                        <td className="px-4 py-3">{pat
+                          ? <div className="flex items-center gap-2.5"><AvatarIcon initials={pat.initials} colorIdx={pat.colorIdx} size="sm" /><span className="font-medium text-slate-700 text-xs truncate max-w-[100px]">{pat.name.split(" ")[0]} {pat.name.split(" ")[1]}</span></div>
+                          : <span className="text-xs font-medium text-amber-700">{TEXTO_SESION_AMBIGUA}</span>}</td>
                         <td className="px-4 py-3 text-xs text-slate-500">{s.game}{s.origin !== "vr" && <span className="block text-[10px] text-amber-700">{originLabel(s.origin)}</span>}</td>
                         <td className="px-4 py-3 text-xs text-slate-400">{s.dateLabel}</td>
                         <td className="px-4 py-3 text-right"><span className="text-xs font-bold text-slate-700 font-mono">{typeof s.score === "number" ? s.score.toLocaleString() : "—"}</span></td>
@@ -874,6 +877,11 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
                 </tbody>
               </table>
             </div>
+            {ambiguas > 0 && (
+              <p className="px-5 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-100" role="note">
+                {ambiguas} {ambiguas === 1 ? "sesión tiene" : "sesiones tienen"} identidad ambigua y no se {ambiguas === 1 ? "asigna" : "asignan"} a ningún paciente.
+              </p>
+            )}
           </Card>
         </div>
       </div>
@@ -1090,8 +1098,8 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
     if (!selectedPatient) return {} as Record<string, string>;
     const map: Record<string, string> = {};
     for (const g of MINIGAMES) {
-      const last = sessions
-        .filter(s => s.patientId === selectedPatient.id && s.gameId === g.id)
+      const last = sesionesDePaciente(sessions, selectedPatient.id)
+        .filter(s => s.gameId === g.id)
         .sort((a, b) => (b.id > a.id ? 1 : -1))[0];
       if (last) map[g.id] = last.date;
     }
@@ -2507,6 +2515,7 @@ function HistoryScreen({ patients, sessions, sessionsLoading, sessionsError, onV
 
   const pagSessions = usePagination(filteredSessions, 10);
   const pagPatients = usePagination(patients, 25);
+  const ambiguas = useMemo(() => contarSesionesAmbiguas(sessions), [sessions]);
 
   if (!patient) return <div className="p-8 text-center text-slate-400">No hay pacientes registrados</div>;
 
@@ -2637,6 +2646,11 @@ function HistoryScreen({ patients, sessions, sessionsLoading, sessionsError, onV
         {status === "ready" && filteredSessions.some(r => r.quality === "desconocida") && (
           <p className="px-5 py-2 text-xs text-slate-500 border-t border-slate-100" role="note">
             Los datos disponibles no indican si cada sesión se completó o se interrumpió; se muestran tal como se registraron.
+          </p>
+        )}
+        {ambiguas > 0 && (
+          <p className="px-5 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-100" role="note">
+            {TEXTO_SESION_AMBIGUA}: {ambiguas} {ambiguas === 1 ? "sesión no se asigna" : "sesiones no se asignan"} a ningún paciente y no aparece{ambiguas === 1 ? "" : "n"} en este historial.
           </p>
         )}
         {status === "ready" && stats.unverified > 0 && (

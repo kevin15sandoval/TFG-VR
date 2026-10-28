@@ -11,6 +11,7 @@ import { cx, formatDate } from "../utils/helpers";
 import { AVATAR_COLORS } from "../constants";
 import { MINIGAMES } from "../config/gameConfig";
 import { generatePatientReport } from "../pdfReport";
+import { sesionesDePaciente } from "../patientIdentity";
 import { normalizeSession, sumDuration, formatTotalDuration, durationNotice, formatRawDuration } from "../utils/sessionHistory";
 
 interface PatientProfilePageProps {
@@ -37,7 +38,7 @@ export function PatientProfilePage({
   const archivado = patient.status === "archivado";
 
   // Filtrar sesiones del paciente
-  const patientSessions = sessions.filter(s => s.patientId === patient.id);
+  const patientSessions = sesionesDePaciente(sessions, patient.id); // excluye las de identidad ambigua
 
   // Calcular estadísticas
   const stats = useMemo(() => {
