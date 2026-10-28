@@ -186,3 +186,26 @@ describe('7. un archivado no puede recibir sesiones nuevas (servicio)', () => {
     catch (e) { assert.match(e.message, /archivad/i); }
   });
 });
+
+describe('decidirSesion (archivado): pura sobre status, sin reloj', () => {
+  let AR;
+  it('carga el módulo sin depender de devices.ts', async () => {
+    AR = await import(pathToFileURL(join(root, 'app', 'patientArchive.ts')).href);
+    assert.equal(typeof AR.decidirSesion, 'function');
+  });
+  it('pending -> cancelar siempre, con venceEn pasado, futuro o ausente', () => {
+    const pasado = { toMillis: () => Date.now() - 3_600_000 }, futuro = { toMillis: () => Date.now() + 3_600_000 };
+    for (const venceEn of [pasado, futuro, undefined, null]) assert.equal(AR.decidirSesion({ status: 'pending', venceEn }), 'cancelar');
+  });
+  it('running/cancel_requested -> bloquear; terminales, desconocidos y null -> ignorar', () => {
+    for (const st of ['running', 'cancel_requested']) assert.equal(AR.decidirSesion({ status: st }), 'bloquear');
+    for (const st of ['completed', 'interrupted', 'cancelled', 'vencida', 'raro', undefined]) assert.equal(AR.decidirSesion({ status: st }), 'ignorar');
+    assert.equal(AR.decidirSesion(null), 'ignorar');
+  });
+  it('no usa el reloj: el resultado no cambia aunque Date.now se manipule', () => {
+    const real = Date.now;
+    try {
+      for (const t of [0, 4e12]) { Date.now = () => t; assert.equal(AR.decidirSesion({ status: 'pending', venceEn: { toMillis: () => 1000 } }), 'cancelar'); }
+    } finally { Date.now = real; }
+  });
+});

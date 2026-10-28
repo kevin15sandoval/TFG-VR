@@ -215,16 +215,78 @@ describe('PR5c-3c archivado + cancelación atómica de sesiones pendientes propi
     assert.equal((await verReg(d3, s3)).status, 'completed');
     assert.equal((await verReg(dB, sB)).status, 'pending', 'dispositivo de OTRO clínico: no legible ni tocado (HUECO documentado)');
   });
-  it('pending VENCIDA (ahora >= venceEn): no se cancela ni se reescribe (ya no puede iniciarse); se archiva', async () => {
+  it('pending VENCIDA (venceEn pasado): se cancela igualmente (el reloj no decide) y se archiva', async () => {
     const pid = generarPid(); await sembrarPaciente('p8', pid);
     const dev = await sembrarDisp('as-a');
     const sid = await sembrarSesion(dev, 'as-a', pid, 'pending', { venceEn: AdminTs.fromMillis(Date.now() - 10 * MIN) });
-    const antes = await verReg(dev, sid);
     const r = await archivar(FA, 'p8');
-    assert.deepEqual(r.sesionesCanceladas, []);
-    assert.deepEqual(await verReg(dev, sid), antes);
+    assert.deepEqual(r.sesionesCanceladas, [`${dev}/${sid}`]);
+    const reg = await verReg(dev, sid);
+    assert.equal(reg.status, 'cancelled'); assert.equal(reg.motivo, 'cancelada_por_web'); assert.equal(reg.cierrePor, 'as-a');
     assert.equal((await verPac('p8')).status, 'archivado');
   });
+  it('pending con venceEn pasado/futuro: se cancela siempre, con el reloj del cliente adelantado o atrasado', async () => {
+    const real = Date.now.bind(Date);
+    const relojes = { adelantado: () => real() + 5 * 3600_000, atrasado: () => real() - 5 * 3600_000 };
+    let i = 0;
+    for (const [nombre, reloj] of Object.entries(relojes)) {
+      for (const dt of [-10 * MIN, 20 * MIN]) {
+        const pid = generarPid(); const id = `e-${i++}`; await sembrarPaciente(id, pid);
+        const dev = await sembrarDisp('as-a');
+        const sid = await sembrarSesion(dev, 'as-a', pid, 'pending', { venceEn: AdminTs.fromMillis(Date.now() + dt) });
+        const realDateNow = Date.now; Date.now = reloj;
+        try { await archivar(FA, id); } finally { Date.now = realDateNow; }
+        assert.equal((await verReg(dev, sid)).status, 'cancelled', `${nombre} dt=${dt}`);
+        assert.equal((await verPac(id)).status, 'archivado');
+      }
+    }
+  });
+
+  // ---------------------------------------------------------------- FALLO CERRADO
+  const fallo = (code) => { const e = new Error('fallo sintetico'); e.code = code; return e; };
+  it('fallo cerrado: la lectura previa del paciente falla -> error, paciente activo y pendientes intactas', async () => {
+    const pid = generarPid(); await sembrarPaciente('f1', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    for (const code of ['unavailable', 'permission-denied', 'otro']) {
+      await assert.rejects(
+        archivar(FA, 'f1', { leerDoc: () => Promise.reject(fallo(code)) }),
+        (e) => e instanceof A.ErrorArchivado && e.codigo === { unavailable: 'red', 'permission-denied': 'permiso_denegado', otro: 'desconocido' }[code], code);
+      assert.equal((await verPac('f1')).status, 'activo', code);
+      assert.equal((await verReg(dev, sid)).status, 'pending', code);
+    }
+  });
+  it('fallo cerrado: listar los dispositivos propios falla -> error, paciente activo y pendientes intactas', async () => {
+    const pid = generarPid(); await sembrarPaciente('f2', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await assert.rejects(
+      archivar(FA, 'f2', { listarDispositivos: () => Promise.reject(fallo('unavailable')) }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'red');
+    assert.equal((await verPac('f2')).status, 'activo');
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('conflicto: el pid cambia entre la lectura previa y la transacción -> conflicto y NADA escrito', async () => {
+    const pid = generarPid(), pid2 = generarPid(); await sembrarPaciente('f3', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await assert.rejects(
+      archivar(FA, 'f3', { listarDispositivos: async (db, uid) => { await aDb.doc('pacientes/f3').update({ pid: pid2 }); return [dev]; } }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'conflicto');
+    assert.equal((await verPac('f3')).status, 'activo');
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('conflicto: previo SIN pid y en la transacción CON pid -> conflicto y NADA escrito', async () => {
+    const { pid: _p, alias: _a, aliasNum: _n, ...legado } = paciente('x');
+    await aDb.doc('pacientes/f4').set(legado);
+    const pid = generarPid();
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    // La lectura previa real ve el paciente sin pid; justo después aparece el pid (identidad asignada por otra pestaña).
+    const leerYAsignar = async (ref) => { const snap = await (await import('firebase/firestore')).getDoc(ref); await aDb.doc('pacientes/f4').update({ pid, alias: 'P-001', aliasNum: 1 }); return snap; };
+    await assert.rejects(
+      archivar(FA, 'f4', { leerDoc: leerYAsignar }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'conflicto');
+    assert.equal((await verPac('f4')).status, 'activo');
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+
   it('dispositivo revocado propio con pending: también se cancela (no queda viva)', async () => {
     const pid = generarPid(); await sembrarPaciente('p9', pid);
     const dev = await sembrarDisp('as-a', 'revocado'); const sid = await sembrarSesion(dev, 'as-a', pid);
