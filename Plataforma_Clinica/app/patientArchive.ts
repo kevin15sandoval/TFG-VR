@@ -13,7 +13,10 @@
 //  - Idempotente: si ya está archivado devuelve { yaArchivado: true } sin escribir (no cambia fecha ni autor).
 //  - Resultado desconocido: si el corte de red ocurre durante el commit, el error lleva resultadoDesconocido = true;
 //    al reintentar, la lectura inicial detecta si el archivado llegó a confirmarse y no vuelve a escribir.
-import { doc, runTransaction, serverTimestamp, type Firestore } from "firebase/firestore";
+//  - Concurrencia (INC-02): si dos archivados se cruzan, el SDK puede reintentar la transacción perdedora; las reglas
+//    ven ya 'archivado' y devuelven permission-denied. Ante permission-denied se RELEE el documento: si está archivado
+//    el objetivo se cumplió -> { yaArchivado: true }; si no lo está (o no se puede leer) se propaga la denegación real.
+import { doc, getDoc, runTransaction, serverTimestamp, type Firestore } from "firebase/firestore";
 
 export type CodigoErrorArchivado =
   | "paciente_inexistente"
@@ -107,6 +110,20 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
       o.tiempoMaxMs ?? 20000,
     );
   } catch (e) {
-    throw clasificarErrorArchivado(e);
+    const clasificado = clasificarErrorArchivado(e);
+    if (clasificado.codigo === "permiso_denegado" && (await yaEstaArchivado(o.db, o.pacienteId))) {
+      return { yaArchivado: true };
+    }
+    throw clasificado;
+  }
+}
+
+/** Relectura tras un permission-denied. Cualquier fallo de lectura (p. ej. sin rol) cuenta como "no archivado". */
+async function yaEstaArchivado(db: Firestore, pacienteId: string): Promise<boolean> {
+  try {
+    const snap = await conTope(getDoc(doc(db, "pacientes", pacienteId)), 10000);
+    return snap.exists() && (snap.data() as { status?: unknown }).status === "archivado";
+  } catch {
+    return false;
   }
 }

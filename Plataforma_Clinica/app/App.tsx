@@ -26,6 +26,10 @@ import {
   createDeviceLink, subscribeDeviceLink, sendSessionToDevice, db,
 } from "./db";
 import { collection, query, where, limit, onSnapshot } from "firebase/firestore";
+import { sinPropagar, crearGuardaEnCurso } from "./cardActions";
+
+// INC-02: evita el doble envío de «Archivar» (una segunda petición con el mismo id mientras la primera sigue en curso se ignora).
+const guardaArchivado = crearGuardaEnCurso();
 
 // ═══════════════════════════════════════════════════════════════════════════
 // IMPORTS MODULARIZADOS
@@ -957,8 +961,8 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
                 </div>
               </div>
               <div className="flex gap-1">
-                <button onClick={() => setEditTarget(p)} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
-                <button onClick={() => setArchiveTarget(p)} disabled={p.status !== "activo"} title={p.status === "activo" ? "Archivar paciente" : "Solo se archivan pacientes activos"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
+                <button onClick={sinPropagar(() => setEditTarget(p))} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
+                <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={p.status !== "activo"} title={p.status === "activo" ? "Archivar paciente" : "Solo se archivan pacientes activos"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs mb-4">
@@ -2854,14 +2858,17 @@ export default function App({ user }: { user: FirebaseUser }) {
 
   // Archivado lógico (sustituye al borrado en cascada): conserva el paciente y todas sus sesiones.
   async function handleArchivePatient(id: string): Promise<boolean> {
-    try {
-      await archivePatient(id);
-      showToast("Paciente archivado: su historial se conserva");
-      return true;
-    } catch (e) {
-      showToast(e instanceof Error && e.message ? e.message : "Error al archivar el paciente", "error");
-      return false;
-    }
+    const ok = await guardaArchivado.intentar(id, async () => {
+      try {
+        await archivePatient(id);
+        showToast("Paciente archivado: su historial se conserva");
+        return true;
+      } catch (e) {
+        showToast(e instanceof Error && e.message ? e.message : "Error al archivar el paciente", "error");
+        return false;
+      }
+    });
+    return ok ?? false; // undefined = petición duplicada ignorada (ya hay una en curso para este paciente)
   }
 
   async function handleUpdateSessionNotes(sessionId: string, notes: string) {

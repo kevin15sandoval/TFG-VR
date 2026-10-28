@@ -116,6 +116,52 @@ describe('PR5c-3c archivado lógico (servicio) y asignaciones duplicadas', () =>
     assert.equal(d2.archivadoEn.toMillis(), d1.archivadoEn.toMillis());
     assert.equal(d2.archivadoPor, 'ar-a');
   });
+  // INC-02: archivados concurrentes (Promise.all reales contra el emulador)
+  it('concurrente, mismo clínico: ambas llamadas terminan bien, una escribe y la otra yaArchivado:true', async () => {
+    await sembrar(['pc1']);
+    const rs = await Promise.all([archivar(FA, 'pc1'), archivar(FA, 'pc1')]);
+    assert.deepEqual(rs.map((r) => r.yaArchivado).sort(), [false, true]);
+    const d = await ver('pc1');
+    assert.equal(d.status, 'archivado'); assert.equal(d.archivadoPor, 'ar-a');
+  });
+  it('concurrente, mismo clínico, ráfaga de 5: nunca error; exactamente una escritura', async () => {
+    await sembrar(['pc2']);
+    const rs = await Promise.all([1, 2, 3, 4, 5].map(() => archivar(FA, 'pc2')));
+    assert.equal(rs.filter((r) => !r.yaArchivado).length, 1);
+    assert.equal(rs.filter((r) => r.yaArchivado).length, 4);
+  });
+  it('concurrente, dos clínicos: ambos OK y el estado final es coherente (status/archivadoPor de uno de ellos)', async () => {
+    await sembrar(['pc3']);
+    const rs = await Promise.all([archivar(FA, 'pc3'), archivar(FB, 'pc3')]);
+    assert.deepEqual(rs.map((r) => r.yaArchivado).sort(), [false, true]);
+    const d = await ver('pc3');
+    assert.equal(d.status, 'archivado');
+    assert.ok(['ar-a', 'ar-b'].includes(d.archivadoPor));
+  });
+  it('denegación genuina sigue propagándose: sin rol (concurrente) y paciente NO archivado -> permiso_denegado', async () => {
+    await sembrar(['pc4']);
+    const rs = await Promise.allSettled([archivar(SINROL, 'pc4'), archivar(SINROL, 'pc4')]);
+    for (const r of rs) {
+      assert.equal(r.status, 'rejected');
+      assert.ok(r.reason instanceof A.ErrorArchivado && r.reason.codigo === 'permiso_denegado');
+    }
+    assert.equal((await ver('pc4')).status, 'activo', 'no se archivó');
+  });
+  it('uid ajeno sobre paciente activo sigue siendo permiso_denegado; inactivo sigue estado_no_archivable', async () => {
+    await sembrar(['pc5']); await sembrar(['pc6'], { status: 'inactivo' });
+    await assert.rejects(A.archivarPaciente({ db: FA.db, pacienteId: 'pc5', uid: 'otro-uid' }),
+      (e) => e.codigo === 'permiso_denegado');
+    await assert.rejects(archivar(FA, 'pc6'), (e) => e.codigo === 'estado_no_archivable');
+    assert.equal((await ver('pc5')).status, 'activo');
+  });
+  it('permission-denied simulado: si al releer NO está archivado se propaga; si lo está, yaArchivado:true', async () => {
+    await sembrar(['pc7']);
+    const deniega = async () => { const e = new Error('denegado'); e.code = 'permission-denied'; throw e; };
+    await assert.rejects(archivar(FA, 'pc7', { ejecutarTransaccion: deniega }), (e) => e.codigo === 'permiso_denegado');
+    await archivar(FA, 'pc7');
+    const r = await archivar(FB, 'pc7', { ejecutarTransaccion: deniega });
+    assert.equal(r.yaArchivado, true);
+  });
   it('errores tipados: inexistente, id inválido, no archivable (inactivo), sin permiso, uid ajeno', async () => {
     await sembrar(['act'], {}); await sembrar(['inact'], { status: 'inactivo' });
     await assert.rejects(archivar(FA, 'no-existe'), (e) => e instanceof A.ErrorArchivado && e.codigo === 'paciente_inexistente');
