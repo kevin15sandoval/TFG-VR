@@ -147,11 +147,13 @@ describe('PR5c-3c archivado lógico (servicio) y asignaciones duplicadas', () =>
     }
     assert.equal((await ver('pc4')).status, 'activo', 'no se archivó');
   });
-  it('uid ajeno sobre paciente activo sigue siendo permiso_denegado; inactivo sigue estado_no_archivable', async () => {
+  it('uid ajeno sobre paciente activo sigue siendo permiso_denegado; un inactivo SÍ se archiva', async () => {
     await sembrar(['pc5']); await sembrar(['pc6'], { status: 'inactivo' });
     await assert.rejects(A.archivarPaciente({ db: FA.db, pacienteId: 'pc5', uid: 'otro-uid' }),
       (e) => e.codigo === 'permiso_denegado');
-    await assert.rejects(archivar(FA, 'pc6'), (e) => e.codigo === 'estado_no_archivable');
+    assert.equal((await archivar(FA, 'pc6')).yaArchivado, false);
+    assert.equal((await ver('pc6')).status, 'archivado');
+    assert.equal((await ver('pc6')).archivadoPor, 'ar-a');
     assert.equal((await ver('pc5')).status, 'activo');
   });
   it('permission-denied simulado: si al releer NO está archivado se propaga; si lo está, yaArchivado:true', async () => {
@@ -162,8 +164,8 @@ describe('PR5c-3c archivado lógico (servicio) y asignaciones duplicadas', () =>
     const r = await archivar(FB, 'pc7', { ejecutarTransaccion: deniega });
     assert.equal(r.yaArchivado, true);
   });
-  it('errores tipados: inexistente, id inválido, no archivable (inactivo), sin permiso, uid ajeno', async () => {
-    await sembrar(['act'], {}); await sembrar(['inact'], { status: 'inactivo' });
+  it('errores tipados: inexistente, id inválido, estado desconocido no archivable, sin permiso, uid ajeno', async () => {
+    await sembrar(['act'], {}); await sembrar(['inact'], { status: 'pausado' });
     await assert.rejects(archivar(FA, 'no-existe'), (e) => e instanceof A.ErrorArchivado && e.codigo === 'paciente_inexistente');
     for (const malo of ['', 'a/b']) {
       await assert.rejects(archivar(FA, malo), (e) => e instanceof A.ErrorArchivado && e.codigo === 'paciente_inexistente', malo);
@@ -175,7 +177,7 @@ describe('PR5c-3c archivado lógico (servicio) y asignaciones duplicadas', () =>
     await assert.rejects(A.archivarPaciente({ db: FA.db, pacienteId: 'act', uid: '' }),
       (e) => e instanceof A.ErrorArchivado && e.codigo === 'uid_invalido');
     assert.equal((await ver('act')).status, 'activo');
-    assert.equal((await ver('inact')).status, 'inactivo');
+    assert.equal((await ver('inact')).status, 'pausado');
   });
   it('7. no se puede borrar ni desarchivar con el SDK real (rules.next)', async () => {
     await sembrar(['p1']);
