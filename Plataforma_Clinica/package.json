@@ -11,7 +11,8 @@
     "dev:emulator": "vite --mode emulator",
     "emulators:dev": "firebase emulators:start --config firebase.emulator.json --project demo-tfg-vr",
     "seed:emulator": "node --env-file=.env.emulator scripts/seed-emulator.mjs",
-    "test:emulator": "firebase emulators:exec --config firebase.emulator.json --only firestore,auth --project demo-tfg-vr \"node --test --test-concurrency=1 tests/emulator/*.test.mjs\""
+    "test:emulator": "firebase emulators:exec --config firebase.emulator.json --only firestore,auth --project demo-tfg-vr \"node --test --test-concurrency=1 tests/emulator/*.test.mjs\"",
+    "test": "node --test app/utils/sessionHistory.test.ts app/utils/resultsView.test.ts"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",
