@@ -970,7 +970,7 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
               </div>
               <div className="flex gap-1">
                 <button onClick={sinPropagar(() => setEditTarget(p))} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
-                <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={p.status !== "activo"} title={p.status === "activo" ? "Archivar paciente" : "Solo se archivan pacientes activos"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
+                <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={pacienteArchivado(p)} title={pacienteArchivado(p) ? "El paciente ya está archivado" : "Archivar paciente"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs mb-4">
@@ -1035,7 +1035,7 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
           icon="archive"
           title="¿Archivar paciente?"
           confirmLabel="Archivar"
-          message={`¿Archivar a ${archiveTarget.name}? Su historial y sus resultados se conservan, pero no podrá recibir sesiones nuevas y no se puede deshacer desde la plataforma.`}
+          message={`¿Archivar a ${archiveTarget.name}? Su historial y sus resultados se conservan, pero no podrá recibir sesiones nuevas, sus sesiones pendientes de iniciar en tus Quest se cancelarán y no se puede deshacer desde la plataforma.`}
           onConfirm={() => { onArchive(archiveTarget.id); setArchiveTarget(null); }}
           onCancel={() => setArchiveTarget(null)}
         />

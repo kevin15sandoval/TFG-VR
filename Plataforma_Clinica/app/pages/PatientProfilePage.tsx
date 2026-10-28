@@ -11,7 +11,7 @@ import { cx, formatDate } from "../utils/helpers";
 import { AVATAR_COLORS } from "../constants";
 import { MINIGAMES } from "../config/gameConfig";
 import { generatePatientReport } from "../pdfReport";
-import { sesionesDePaciente } from "../patientIdentity";
+import { sesionesDePaciente, pacienteArchivado } from "../patientIdentity";
 import { normalizeSession, sumDuration, formatTotalDuration, durationNotice, formatRawDuration } from "../utils/sessionHistory";
 
 interface PatientProfilePageProps {
@@ -35,7 +35,7 @@ export function PatientProfilePage({
   onViewSessionDetail,
 }: PatientProfilePageProps) {
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
-  const archivado = patient.status === "archivado";
+  const archivado = pacienteArchivado(patient);
 
   // Filtrar sesiones del paciente
   const patientSessions = sesionesDePaciente(sessions, patient.id); // excluye las de identidad ambigua
@@ -164,8 +164,8 @@ export function PatientProfilePage({
               </button>
               <button
                 onClick={() => setShowArchiveConfirm(true)}
-                disabled={patient.status !== "activo"}
-                title={patient.status === "activo" ? "Archivar paciente" : "Solo se archivan pacientes activos"}
+                disabled={pacienteArchivado(patient)}
+                title={pacienteArchivado(patient) ? "El paciente ya está archivado" : "Archivar paciente"}
                 className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-rose-200 text-sm font-medium text-rose-600 hover:bg-rose-50 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Archive size={14} /> Archivar
