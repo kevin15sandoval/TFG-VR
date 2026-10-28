@@ -637,7 +637,7 @@ service cloud.firestore {
       // ARCHIVADO LOGICO (PR5c-3c). Un archivado es INMUTABLE (sin desarchivar, sin editar, sin identidad nueva):
       // 'resource.data.status != archivado' cierra todo update sobre el. Dos vias de update sobre un NO archivado:
       //   (a) edicion normal: el resultado NO es archivado ni lleva campos de archivado;
-      //   (b) archivar: SOLO activo -> archivado, tocando exactamente status + archivadoEn (== request.time) +
+      //   (b) archivar: activo|inactivo -> archivado (decision del autor), tocando exactamente status + archivadoEn (== request.time) +
       //       archivadoPor (== uid). Ni updatedAt ni ningun otro campo.
       // No hay borrado: ni de activos ni de archivados (el historial clinico se conserva; la supresion RGPD es un
       // procedimiento administrativo con Admin SDK fuera de las reglas).
@@ -654,7 +654,7 @@ service cloud.firestore {
             && (identidadIgual(request.resource.data, resource.data)
                 || primeraAsignacion(request.resource.data, resource.data, id)))
           ||
-          (resource.data.status == 'activo' && request.resource.data.status == 'archivado'
+          (resource.data.status in ['activo', 'inactivo'] && request.resource.data.status == 'archivado'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'archivadoEn', 'archivadoPor'])
             && request.resource.data.archivadoEn == request.time
             && request.resource.data.archivadoPor == request.auth.uid)

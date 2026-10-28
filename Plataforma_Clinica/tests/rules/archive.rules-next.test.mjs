@@ -122,8 +122,26 @@ describe('archivar: transiciones inválidas', () => {
     await ko(archiva(c1(), 'pac-act', { pid: 'pidxxxxxxxxxxxxxxxxx99' }));
     await ko(archiva(c1(), 'pac-act', { extra: 1 }));
   });
-  it('solo desde activo: un inactivo no se archiva (decisión literal del encargo; ver informe)', async () => {
-    await ko(archiva(c1(), 'pac-inact'));
+  it('desde activo O inactivo (decisión del autor): un inactivo se archiva con status + archivadoEn + archivadoPor', async () => {
+    await ok(archiva(c1(), 'pac-inact'));
+    const s = await seed_get('pacientes/pac-inact');
+    assert.equal(s.status, 'archivado');
+    assert.equal(s.archivadoPor, 'clin-1');
+  });
+  it('un inactivo con campos de archivado alterados NO se archiva (fecha cliente, autor ajeno, campos extra, faltantes)', async () => {
+    await ko(archiva(c1(), 'pac-inact', { archivadoEn: Timestamp.now() }));
+    await ko(archiva(c1(), 'pac-inact', { archivadoPor: 'clin-2' }));
+    await ko(archiva(c1(), 'pac-inact', { notes: 'otra' }));
+    await ko(archiva(c1(), 'pac-inact', { updatedAt: serverTimestamp() }));
+    await ko(updateDoc(pRef(c1(), 'pac-inact'), { status: 'archivado' }));
+    await ko(updateDoc(pRef(c1(), 'pac-inact'), { status: 'archivado', archivadoEn: serverTimestamp() }));
+    assert.equal((await seed_get('pacientes/pac-inact')).status, 'inactivo');
+  });
+  it('un estado desconocido (dato corrupto/legado) NO se archiva', async () => {
+    // el estado desconocido no es siquiera un paciente válido para las reglas; se siembra con reglas desactivadas
+    await seed(async (db) => { await setDoc(pRef(db, 'pac-raro'), { ...paciente(), status: 'pausado' }); });
+    await ko(archiva(c1(), 'pac-raro'));
+    assert.equal((await seed_get('pacientes/pac-raro')).status, 'pausado');
   });
   it('sin rol clínico: gafa anónima, sin token, clínico sin verificar y usuario sin rol no archivan', async () => {
     await ko(archiva(gafaDb('gafa-a'), 'pac-act', { archivadoPor: 'gafa-a' }));
