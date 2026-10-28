@@ -119,3 +119,36 @@ pnpm dev:emulator       # vite --mode emulator: la web se conecta a los emulador
 - El seed aborta (codigo 1) si faltan `FIRESTORE_EMULATOR_HOST`/`FIREBASE_AUTH_EMULATOR_HOST`, si no son `127.0.0.1`/`localhost`, o si algun projectId no empieza por `demo-`. No usa credenciales.
 - Nota: la web actual NO es compatible con `firestore.rules.next` (ver "Cambios necesarios en clientes"); en modo emulador veras denegaciones hasta PR5b.
 - Pruebas: `pnpm test:emulator` (`tests/emulator/`, 20 tests: guard, abortos del seed, seed idempotente y acceso por rol con `firestore.rules.next`). `pnpm test:rules` sigue siendo la suite de 153 tests. No ejecutarlas a la vez (mismos puertos).
+
+## Entorno de pruebas local (Windows) y comandos
+
+Aplica a `test:rules` y `test:emulator` (y a `emulators:dev`): arrancan los emuladores de Firestore y Auth con `firebase emulators:exec`.
+
+- **Java 21 o superior es obligatorio** (firebase-tools 15 rechaza JDK 17 o anterior). En esta maquina el JDK 21+ no esta en el PATH global: se usa solo en la sesion de la terminal, sin tocar la configuracion global del sistema:
+
+  ```bash
+  # Git Bash
+  export JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-25.0.1.8-hotspot"
+  export PATH="$JAVA_HOME/bin:$PATH"
+  java -version        # debe indicar 21 o superior
+  ```
+
+  ```powershell
+  # PowerShell
+  $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-25.0.1.8-hotspot"
+  $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+  ```
+
+  Ajusta la ruta si tu JDK es otro. Al cerrar la terminal desaparece.
+- **`pnpm` y `firebase` no estan en el PATH.** Usa `npm run <script>` (por ejemplo `npm run test:rules`, `npm run test:emulator`, `npm test`) y, para invocar la CLI directamente, `node_modules/.bin/firebase` (tras instalar dependencias). Donde este documento dice `pnpm <script>`, equivale a `npm run <script>`.
+- Node 22.18 o superior (probado con 24): las pruebas importan `app/*.ts` directamente (sintaxis TypeScript "borrable").
+- No ejecutar `test:rules` y `test:emulator` a la vez: comparten puertos (Firestore 8080, Auth 9099).
+- Ejecutar un solo fichero: `node_modules/.bin/firebase emulators:exec --only firestore,auth --project demo-tfg-vr "node --test --test-concurrency=1 tests/rules/archive.rules-next.test.mjs"` (reglas) o, para `tests/emulator/*.mjs`, anadir `--config firebase.emulator.json`.
+- `npm test` (unitarias de `app/utils`) no necesita Java ni emuladores.
+
+## PR5c-3c - Archivado logico de pacientes (`firestore.rules.next`, NO desplegado)
+
+- Modelo en `pacientes/{id}`: `status: 'archivado'` + `archivadoEn` (hora del servidor, `== request.time`) + `archivadoPor` (`== request.auth.uid`). Sin desarchivado.
+- Reglas: `delete` denegado en `pacientes` (y ya lo estaba en `sesiones`); un archivado es inmutable (ni edicion, ni identidad nueva); la unica transicion es `activo -> archivado` tocando exactamente esos tres campos. Un paciente `inactivo` no se archiva (decision literal del encargo; ver informe).
+- Limite conocido: las reglas no pueden buscar un paciente por `pid` (opaco), asi que el bloqueo de sesiones nuevas para archivados se impone en cliente (`identificadorParaQuest`, `asegurarIdentidadPaciente`, `publishActiveSession`, UI) y no en la publicacion de `sesiones_registro`.
+- Pruebas: `archive.rules-next.test.mjs` (reglas), `tests/emulator/patient-archive.test.mjs` (servicio con SDK real) y `tests/emulator/patient-archive.pure.test.mjs` (resolucion de identidades y ambiguedad, sin emulador).
