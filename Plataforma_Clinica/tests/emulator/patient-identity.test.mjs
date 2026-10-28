@@ -358,11 +358,13 @@ describe('PR5c-3a identidad de paciente contra rules.next', () => {
     const r2 = await asegurar(FB, 'i1');
     assert.deepEqual([r2.pid, r2.alias, r2.aliasNum], [r.pid, r.alias, r.aliasNum]);
   });
-  it('borrar el paciente con el número más alto y recrear (mismo id): no se reutiliza alias ni pid', async () => {
+  it('supresión administrativa (Admin SDK) del paciente con el número más alto y recreación: no se reutiliza alias ni pid', async () => {
     await sembrarPacientes(['d1', 'd2']);
     const a = await asegurar(FA, 'd1'); const b = await asegurar(FA, 'd2');
     assert.deepEqual([a.alias, b.alias], ['P-001', 'P-002']);
-    await deleteDoc(doc(FA.db, 'pacientes/d2'));
+    // PR5c-3c: el clínico ya NO puede borrar (archivado lógico); la supresión RGPD es administrativa (Admin SDK).
+    await assert.rejects(deleteDoc(doc(FA.db, 'pacientes/d2')), (e) => e.code === 'permission-denied');
+    await aDb.doc('pacientes/d2').delete();
     assert.equal((await verContador()).ultimo, 2, 'el contador no baja al borrar');
     await setDoc(doc(FA.db, 'pacientes/d2'), { ...paciente('d2'), createdAt: serverTimestamp() });
     const c = await asegurar(FA, 'd2');

@@ -28,6 +28,7 @@ export type CodigoErrorIdentidad =
   | "contador_invalido"
   | "alias_agotado"
   | "pid_invalido"             // el generador devolvió un pid que no cumple el formato
+  | "paciente_archivado"       // PR5c-3c: un paciente archivado no recibe identidad ni sesiones nuevas
   | "sin_identidad"            // se pidió el identificador de la Quest de un paciente aún sin alias/pid
   | "permiso_denegado"
   | "conflicto"                // reintentos por concurrencia agotados
@@ -57,6 +58,7 @@ const MENSAJES: Record<CodigoErrorIdentidad, string> = {
   contador_invalido: "El contador de alias es inválido.",
   alias_agotado: "Se agotó la numeración de alias.",
   pid_invalido: "El identificador generado no es válido.",
+  paciente_archivado: "El paciente está archivado: no puede recibir sesiones nuevas.",
   sin_identidad: "El paciente todavía no tiene alias ni identificador para la gafa.",
   permiso_denegado: "El servidor rechazó la asignación de identidad: sin permiso.",
   conflicto: "No se pudo asignar el alias por concurrencia. Inténtalo de nuevo.",
@@ -210,6 +212,7 @@ async function transaccion(tx: Transaction, db: Firestore, pacienteId: string, n
   // Todas las lecturas antes de cualquier escritura.
   const pSnap = await leer(tx, pRef);
   if (!pSnap.exists()) throw err("paciente_inexistente");
+  if (pacienteArchivado(pSnap.data())) throw err("paciente_archivado");
   const existente = leerIdentidadExistente(pSnap.data() as Record<string, unknown>);
   if (existente) return existente; // idempotente: no escribe nada
 
@@ -266,6 +269,7 @@ export async function asegurarIdentidadPaciente(o: OpcionesAsegurarIdentidad): P
     try {
       const previo = await conTope(leer1(o.db, o.pacienteId), o.tiempoLecturaMs ?? 8000, false);
       if (previo === null) throw err("paciente_inexistente");
+      if (pacienteArchivado(previo)) throw err("paciente_archivado");
       const existente = leerIdentidadExistente(previo);
       if (existente) return existente;
     } catch (e) {
@@ -302,24 +306,95 @@ export interface PacienteConIdentidad {
   id: string;
   pid?: string;
   alias?: string;
+  status?: string;
 }
 
-/** Índice pid -> paciente construido con la lista que el clínico ya puede leer. Ignora pids mal formados. */
-export function construirMapaPidAPaciente<P extends PacienteConIdentidad>(pacientes: Iterable<P>): Map<string, P> {
-  const m = new Map<string, P>();
+/** true si el paciente está archivado (estado terminal: conserva historial, no recibe sesiones nuevas). */
+export function pacienteArchivado(p: unknown): boolean {
+  return typeof p === "object" && p !== null && (p as { status?: unknown }).status === "archivado";
+}
+
+/**
+ * Guarda de servicio: lanza si el paciente no existe o está archivado. Se usa antes de publicar una sesión
+ * (db.ts) y no sustituye a las reglas, que no pueden buscar un paciente por pid (ver firestore.rules.next).
+ */
+export function exigirPacienteActivo(p: unknown): void {
+  if (typeof p !== "object" || p === null) throw err("paciente_inexistente");
+  if (pacienteArchivado(p)) throw err("paciente_archivado");
+}
+
+function agrupar<P>(pacientes: Iterable<P>, clave: (p: P) => string | null): Map<string, P[]> {
+  const m = new Map<string, P[]>();
   for (const p of pacientes) {
-    if (p && typeof p.id === "string" && pidValido(p.pid)) m.set(p.pid, p);
+    const k = p ? clave(p) : null;
+    if (k === null) continue;
+    const l = m.get(k);
+    if (l) l.push(p); else m.set(k, [p]);
   }
   return m;
 }
 
-/** Devuelve el paciente con ese pid o null (pid ausente, mal formado o de un paciente borrado). */
+const clavePid = (p: PacienteConIdentidad): string | null => (pidValido(p.pid) ? p.pid : null);
+const claveId = (p: PacienteConIdentidad): string | null => (typeof p.id === "string" && p.id.length > 0 ? p.id : null);
+
+/** pids que pertenecen a MÁS de un paciente (cualquier estado). Un pid ambiguo nunca se resuelve. */
+export function detectarPidsAmbiguos<P extends PacienteConIdentidad>(pacientes: Iterable<P>): Map<string, P[]> {
+  const m = agrupar(pacientes, clavePid);
+  for (const [k, l] of [...m]) if (l.length < 2) m.delete(k);
+  return m;
+}
+
+/** Índice pid -> paciente con la lista que el clínico ya puede leer. Ignora pids mal formados y EXCLUYE los ambiguos. */
+export function construirMapaPidAPaciente<P extends PacienteConIdentidad>(pacientes: Iterable<P>): Map<string, P> {
+  const m = new Map<string, P>();
+  for (const [k, l] of agrupar(pacientes, clavePid)) if (l.length === 1) m.set(k, l[0]);
+  return m;
+}
+
+/** Devuelve el paciente con ese pid o null (pid ausente, mal formado, de un paciente borrado o AMBIGUO). */
 export function resolverPacientePorPid<P extends PacienteConIdentidad>(pacientes: Iterable<P>, pid: unknown): P | null {
   if (!pidValido(pid)) return null;
-  for (const p of pacientes) {
-    if (p && p.pid === pid && typeof p.id === "string") return p;
-  }
-  return null;
+  const coincidencias = [...pacientes].filter((p) => p && p.pid === pid && typeof p.id === "string");
+  return coincidencias.length === 1 ? coincidencias[0] : null;
+}
+
+/**
+ * Resultado EXPLÍCITO de asociar el patientId de una sesión con un paciente. Nunca se aproxima (sin recortar espacios,
+ * sin ignorar mayúsculas, sin "el primero que coincida"):
+ *   pid          el identificador es el pid de exactamente un paciente (sesiones nuevas de la Quest)
+ *   legado       el identificador es el id de Firestore de exactamente un paciente (sesiones antiguas)
+ *   vacio        ausente, null o cadena vacía
+ *   inexistente  no coincide con ningún pid ni id (paciente borrado en versiones antiguas, dato corrupto...)
+ *   ambiguo      coincide con más de un paciente: pid_duplicado | id_duplicado | pid_e_id_coinciden. No se asigna a ninguno.
+ * Los archivados se resuelven igual que los activos (el historial se conserva).
+ */
+export type ResolucionPaciente<P> =
+  | { tipo: "pid"; paciente: P }
+  | { tipo: "legado"; paciente: P }
+  | { tipo: "vacio" }
+  | { tipo: "inexistente" }
+  | { tipo: "ambiguo"; motivo: "pid_duplicado" | "id_duplicado" | "pid_e_id_coinciden"; candidatos: P[] };
+
+/** Construye los índices una vez y devuelve la función de resolución (O(1) por sesión). */
+export function crearResolutorPacientes<P extends PacienteConIdentidad>(pacientes: Iterable<P>): (identificador: unknown) => ResolucionPaciente<P> {
+  const lista = [...pacientes].filter((p) => p && typeof p === "object");
+  const porPid = agrupar(lista, clavePid);
+  const porId = agrupar(lista, claveId);
+  return (identificador) => {
+    if (identificador === undefined || identificador === null || identificador === "") return { tipo: "vacio" };
+    if (typeof identificador !== "string") return { tipo: "inexistente" };
+    const dePid = porPid.get(identificador) ?? [];
+    const deId = porId.get(identificador) ?? [];
+    const distintos = [...new Set([...dePid, ...deId])]; // un paciente cuyo pid es su propio id cuenta una sola vez
+    if (distintos.length === 0) return { tipo: "inexistente" };
+    if (distintos.length === 1) return dePid.length === 1 ? { tipo: "pid", paciente: distintos[0] } : { tipo: "legado", paciente: distintos[0] };
+    const motivo = dePid.length > 1 ? "pid_duplicado" : deId.length > 1 ? "id_duplicado" : "pid_e_id_coinciden";
+    return { tipo: "ambiguo", motivo, candidatos: distintos };
+  };
+}
+
+export function resolverIdentificadorSesion<P extends PacienteConIdentidad>(pacientes: Iterable<P>, identificador: unknown): ResolucionPaciente<P> {
+  return crearResolutorPacientes(pacientes)(identificador);
 }
 
 export interface SesionConPatientId {
@@ -330,17 +405,38 @@ export interface SesionConPatientId {
  * Compatibilidad de lectura para W1/W2: si `sesion.patientId` es un pid conocido devuelve una COPIA con
  * patientId = id de Firestore del paciente y `patientIdPid` = el pid original. No muta el original.
  * Si no hay patientId, no es un pid conocido o es el id de Firestore de una sesión antigua, devuelve la MISMA
- * sesión sin cambios (sin migrar nada).
+ * sesión sin cambios (sin migrar nada). Si se pasa `pidsAmbiguos` y el pid está en él, devuelve una COPIA marcada
+ * `identidadAmbigua: true` con el patientId original: no se asigna a ningún paciente.
  */
 export function reescribirPatientId<S extends SesionConPatientId>(
   sesion: S,
   mapaPidAPaciente: ReadonlyMap<string, { id: string }>,
-): S & { patientIdPid?: string } {
+  pidsAmbiguos?: ReadonlyMap<string, unknown>,
+): S & { patientIdPid?: string; identidadAmbigua?: true } {
   const pid = sesion?.patientId;
   if (typeof pid !== "string") return sesion;
+  if (pidsAmbiguos?.has(pid)) return { ...sesion, identidadAmbigua: true };
   const p = mapaPidAPaciente.get(pid);
   if (!p) return sesion;
   return { ...sesion, patientId: p.id, patientIdPid: pid };
+}
+
+/**
+ * Reescribe una lista de sesiones con la resolución COMPLETA (pid, id de Firestore y ambigüedad cruzada):
+ *   pid -> copia con patientId = id del paciente (+ patientIdPid); ambiguo -> copia con identidadAmbigua: true;
+ *   legado, vacío e inexistente -> la MISMA sesión (sin migrar). No muta nada ni consulta Firestore.
+ */
+export function reescribirSesiones<S extends SesionConPatientId, P extends PacienteConIdentidad>(
+  sesiones: readonly S[],
+  pacientes: Iterable<P>,
+): Array<S & { patientIdPid?: string; identidadAmbigua?: true }> {
+  const resolver = crearResolutorPacientes(pacientes);
+  return sesiones.map((s) => {
+    const r = resolver(s?.patientId);
+    if (r.tipo === "pid") return { ...s, patientId: r.paciente.id, patientIdPid: s.patientId as string };
+    if (r.tipo === "ambiguo") return { ...s, identidadAmbigua: true as const };
+    return s;
+  });
 }
 
 // ── Contrato de privacidad: lo único que ve la Quest ──────────────────────────
@@ -350,8 +446,9 @@ export interface IdentificadorQuest {
   patientAlias: string;  // = alias P-NNN
 }
 
-/** Lista blanca explícita: nunca copia nombre, DNI, correo, iniciales, notas ni el id de Firestore. */
-export function identificadorParaQuest(p: { pid?: unknown; alias?: unknown }): IdentificadorQuest {
+/** Lista blanca explícita: nunca copia nombre, DNI, correo, iniciales, notas ni el id de Firestore. Rechaza archivados. */
+export function identificadorParaQuest(p: { pid?: unknown; alias?: unknown; status?: unknown }): IdentificadorQuest {
+  if (pacienteArchivado(p)) throw err("paciente_archivado");
   if (!pidValido(p?.pid) || !aliasValido(p?.alias)) throw err("sin_identidad");
   return { patientId: p.pid, patientAlias: p.alias };
 }
