@@ -266,8 +266,9 @@ describe('inmutabilidad de pid, alias y aliasNum', () => {
     await ko(setDoc(pRef(c1(), 'pac-1'), paciente({ createdAt: Timestamp.now() })));
     await ko(setDoc(pRef(c1(), 'pac-1'), paciente(identidad(9))));
   });
-  it('borrar y recrear NO reutiliza alias ni pid: el recreado nace sin identidad y recibe el siguiente número', async () => {
-    await ok(deleteDoc(pRef(c1(), 'pac-1')));
+  it('borrar (supresión administrativa) y recrear NO reutiliza alias ni pid: el recreado nace sin identidad y recibe el siguiente número', async () => {
+    await ko(deleteDoc(pRef(c1(), 'pac-1'))); // PR5c-3c: el clínico ya no borra (archivado lógico)
+    await seed((db) => deleteDoc(pRef(db, 'pac-1'))); // procedimiento administrativo (Admin SDK, reglas desactivadas)
     await ko(setDoc(pRef(c1(), 'pac-1'), { ...paciente(identidad(3)), createdAt: serverTimestamp() }));
     await ok(setDoc(pRef(c1(), 'pac-1'), { ...paciente(), createdAt: serverTimestamp() }));
     assert.equal((await seed_get('pacientes/pac-1')).alias, undefined);

@@ -928,14 +928,14 @@ describe('revocación: el mismo contexto de auth pierde todo permiso', () => {
 
 // ======================================================================== PACIENTES
 describe('pacientes', () => {
-  it('(INV-F0-P) clínico lee, lista, crea, edita y borra con esquema válido', async () => {
+  it('(INV-F0-P) clínico lee, lista, crea y edita con esquema válido; PR5c-3c: NO borra (archivado lógico)', async () => {
     await seedPaciente();
     await ok(getDoc(doc(c1(), 'pacientes/pac-1')));
     const l = await ok(getDocs(collection(c1(), 'pacientes')));
     assert.equal(l.size, 1);
     await ok(setDoc(doc(c1(), 'pacientes/pac-2'), newPaciente()));
     await ok(updateDoc(doc(c1(), 'pacientes/pac-1'), { notes: 'ok', updatedAt: serverTimestamp() }));
-    await ok(deleteDoc(doc(c1(), 'pacientes/pac-1')));
+    await ko(deleteDoc(doc(c1(), 'pacientes/pac-1'))); // PR5c-3c: el borrado se sustituyó por archivado (archive.rules-next.test.mjs)
   });
   it('esquema: campos extra, tipos, rangos y enums denegados', async () => {
     const d = (id) => doc(c1(), `pacientes/${id}`);

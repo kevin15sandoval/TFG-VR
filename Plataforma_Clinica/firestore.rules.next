@@ -535,7 +535,7 @@ service cloud.firestore {
             || request.resource.data.updatedAt == request.time);
 
       // Los resultados clinicos NO se borran desde el cliente (D7). La supresion RGPD o la rectificacion se hacen con un
-      // procedimiento administrativo (Admin SDK) y no por reglas. Dependencia: db.ts deletePatient borra en cascada.
+      // procedimiento administrativo (Admin SDK) y no por reglas. PR5c-3c: la web ya NO borra pacientes (archivado logico).
       allow delete: if false;
     }
 
@@ -545,7 +545,7 @@ service cloud.firestore {
                               'diagnosis', 'sessions', 'status', 'colorIdx', 'notes'])
         && d.keys().hasOnly(['name', 'initials', 'age', 'affectedSide', 'lastSession', 'progress',
                              'diagnosis', 'sessions', 'status', 'colorIdx', 'notes', 'alias', 'pid', 'aliasNum',
-                             'createdAt', 'updatedAt'])
+                             'createdAt', 'updatedAt', 'archivadoEn', 'archivadoPor'])
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 100
         && d.initials is string && d.initials.size() <= 4
         && d.age is int && d.age >= 0 && d.age <= 120
@@ -554,7 +554,7 @@ service cloud.firestore {
         && d.progress is number && d.progress >= 0 && d.progress <= 100
         && d.diagnosis is string && d.diagnosis.size() <= 200
         && d.sessions is int && d.sessions >= 0 && d.sessions <= 100000
-        && d.status in ['activo', 'inactivo']
+        && d.status in ['activo', 'inactivo', 'archivado']
         && d.colorIdx is int && d.colorIdx >= 0 && d.colorIdx <= 50
         && d.notes is string && d.notes.size() <= 2000
         // Identidad pseudónima (PR5c-3a). Aquí solo tipo/forma; la inmutabilidad y la coherencia con el
@@ -565,7 +565,13 @@ service cloud.firestore {
         && intOpt(d, 'aliasNum', 1, 999999)
         && (!(('pid' in d) || ('aliasNum' in d)) || d.keys().hasAll(['alias', 'aliasNum', 'pid']))
         && (!('createdAt' in d) || d.createdAt is timestamp)
-        && (!('updatedAt' in d) || d.updatedAt is timestamp);
+        && (!('updatedAt' in d) || d.updatedAt is timestamp)
+        // Archivado logico (PR5c-3c): status 'archivado' <=> archivadoEn (timestamp) y archivadoPor (uid) presentes.
+        && ((d.status == 'archivado')
+            == (('archivadoEn' in d) || ('archivadoPor' in d)))
+        && (d.status != 'archivado'
+            || (d.keys().hasAll(['archivadoEn', 'archivadoPor']) && d.archivadoEn is timestamp
+                && d.archivadoPor is string && d.archivadoPor.size() >= 1 && d.archivadoPor.size() <= 128));
     }
 
     // ------------------------------------------------------------------ identidad de paciente (PR5c-3a)
@@ -625,13 +631,35 @@ service cloud.firestore {
         && pacienteValido(request.resource.data)
         && !('alias' in request.resource.data) && !('pid' in request.resource.data)
         && !('aliasNum' in request.resource.data)
+        && request.resource.data.status != 'archivado'
+        && !('archivadoEn' in request.resource.data) && !('archivadoPor' in request.resource.data)
         && request.resource.data.createdAt == request.time;
+      // ARCHIVADO LOGICO (PR5c-3c). Un archivado es INMUTABLE (sin desarchivar, sin editar, sin identidad nueva):
+      // 'resource.data.status != archivado' cierra todo update sobre el. Dos vias de update sobre un NO archivado:
+      //   (a) edicion normal: el resultado NO es archivado ni lleva campos de archivado;
+      //   (b) archivar: SOLO activo -> archivado, tocando exactamente status + archivadoEn (== request.time) +
+      //       archivadoPor (== uid). Ni updatedAt ni ningun otro campo.
+      // No hay borrado: ni de activos ni de archivados (el historial clinico se conserva; la supresion RGPD es un
+      // procedimiento administrativo con Admin SDK fuera de las reglas).
+      // LIMITE CONOCIDO: la publicacion de una sesion en una gafa usa el pid (opaco) y estas reglas no pueden
+      // buscar un paciente por pid; por eso el bloqueo de sesiones nuevas para archivados se impone en el cliente
+      // (servicio + UI) y, en reglas, solo en lo que si es verificable: no se edita ni se le asigna identidad.
       allow update: if esClinico()
+        && resource.data.get('status', '') != 'archivado'
         && pacienteValido(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdAt'])
-        && (identidadIgual(request.resource.data, resource.data)
-            || primeraAsignacion(request.resource.data, resource.data, id));
-      allow delete: if esClinico();
+        && (
+          (request.resource.data.status != 'archivado'
+            && !('archivadoEn' in request.resource.data) && !('archivadoPor' in request.resource.data)
+            && (identidadIgual(request.resource.data, resource.data)
+                || primeraAsignacion(request.resource.data, resource.data, id)))
+          ||
+          (resource.data.status == 'activo' && request.resource.data.status == 'archivado'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'archivadoEn', 'archivadoPor'])
+            && request.resource.data.archivadoEn == request.time
+            && request.resource.data.archivadoPor == request.auth.uid)
+        );
+      allow delete: if false;
     }
 
     // Contador global de alias (sin multi-clínica: ver D1 en el contrato; futuro clinicas/{id}/config/aliasPacientes).
