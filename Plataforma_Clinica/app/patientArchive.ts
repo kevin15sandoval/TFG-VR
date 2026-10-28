@@ -19,28 +19,33 @@
 //    el objetivo se cumplió -> { yaArchivado: true }; si no lo está (o no se puede leer) se propaga la denegación real.
 //
 // SESIONES EN DISPOSITIVOS PROPIOS (decisión del autor): archivar impide sesiones nuevas (guardas de cliente, ver
-// patientIdentity.ts); una sesión PENDIENTE (aún no iniciada) del paciente en una Quest PROPIA se cancela en la MISMA
+// patientIdentity.ts); TODA sesión PENDIENTE (aún no iniciada) del paciente en una Quest PROPIA se cancela en la MISMA
 // transacción que el archivado (todo o nada), con las mismas escrituras que devices.ts cancelarSesion
 // (status 'cancelled', motivo 'cancelada_por_web', cierrePor, finalizadaEn): ver camposCancelacionPendiente().
+//  - FALLA CERRADO: si no se puede leer el paciente o listar los dispositivos propios, el archivado FALLA sin modificar
+//    nada (nunca se sigue con una lista vacía). La lectura previa guarda el pid y si los dispositivos se cargaron; si
+//    dentro de la transacción el paciente tiene pid y los dispositivos no se cargaron o el pid difiere del previo
+//    (incluido "antes sin pid, ahora con pid"), se lanza 'conflicto' sin escribir (el usuario reintenta).
+//  - SIN RELOJ DEL CLIENTE: se cancelan TODAS las pending, también las de venceEn pasado; el reloj del navegador no
+//    decide nada (decidirSesion es pura sobre status). Las reglas aceptan cancelar una pending vencida.
 //  - Las lecturas (puntero current y registro de cada dispositivo) se hacen ANTES de cualquier escritura.
 //  - running / cancel_requested del paciente -> NO se archiva: ErrorArchivado 'sesion_en_curso' (política provisional y
 //    aislada en POLITICA_SESION_EN_CURSO / decidirSesion; el autor puede preferir 'archivar + solicitar cancelación').
 //  - Sesión terminal (completed, interrupted, cancelled, vencida): no se toca; el resultado nunca se pierde.
-//  - Pending ya vencida (ahora >= venceEn + margen): no se toca (ya no puede iniciarse; las reglas lo impiden) y se archiva.
 //  - Se procesan como máximo MAX_DISPOSITIVOS_POR_ARCHIVADO dispositivos propios (las reglas limitan a ~20 documentos
 //    por transacción: usuarios/{uid} + dispositivos/X por cancelación + margen). Si hay más: 'limite_dispositivos'
 //    y no se archiva a medias.
 //  - HUECOS (no cubiertos; requieren decisión del autor): (1) los dispositivos de OTROS clínicos no son legibles, así que
 //    sus pendientes no se cancelan; (2) las reglas no pueden buscar un paciente por pid, así que una sesión publicada
-//    DESPUÉS del archivado (por un cliente que se salte la guarda) no se bloquea en servidor; (3) el SDK web solo protege
-//    con precondición los documentos ESCRITOS: una Quest que inicie (pending -> running) entre la lectura y el commit
-//    hace fallar la cancelación (las reglas exigen status == pending), y la transacción se reintenta y acaba en
-//    sesion_en_curso; no se ha demostrado contención real (el emulador serializa).
+//    DESPUÉS del archivado (por un cliente que se salte la guarda) no se bloquea en servidor; (3) la lista de
+//    dispositivos se obtiene FUERA de la transacción: un dispositivo vinculado entre la lista y el commit no se
+//    procesa; (4) el SDK web solo protege con precondición los documentos ESCRITOS: una Quest que inicie
+//    (pending -> running) entre la lectura y el commit hace fallar la cancelación (las reglas exigen status == pending),
+//    y la transacción se reintenta y acaba en sesion_en_curso; no se ha demostrado contención real (el emulador serializa).
 import {
   collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, where,
   type Firestore, type DocumentReference,
 } from "firebase/firestore";
-import { MARGEN_RELOJ_MS } from "./devices.ts";
 
 export type CodigoErrorArchivado =
   | "paciente_inexistente"
@@ -74,7 +79,7 @@ const MENSAJES: Record<CodigoErrorArchivado, string> = {
   limite_dispositivos: "Hay demasiados dispositivos vinculados para archivar con seguridad en una sola operación. Revoque los que no use e inténtelo de nuevo.",
   uid_invalido: "No se pudo identificar al clínico que archiva.",
   permiso_denegado: "El servidor rechazó el archivado: sin permiso.",
-  conflicto: "No se pudo archivar por concurrencia. Inténtalo de nuevo.",
+  conflicto: "El paciente cambió mientras se archivaba (o no se pudo verificar). No se ha modificado nada: reintenta.",
   red: "Sin conexión con el servidor. Comprueba si el paciente quedó archivado antes de reintentar.",
   desconocido: "Error inesperado al archivar al paciente.",
 };
@@ -116,18 +121,13 @@ export function camposCancelacionPendiente(uid: string) {
 
 export type DecisionSesion = "cancelar" | "bloquear" | "ignorar";
 
-/** Decide qué hacer con el registro de sesión de ESTE paciente (PURA). */
-export function decidirSesion(r: { status?: unknown; venceEn?: unknown } | null, ahoraMs: number): DecisionSesion {
+/** Decide qué hacer con el registro de sesión de ESTE paciente (PURA sobre status; no usa reloj ni venceEn). */
+export function decidirSesion(r: { status?: unknown } | null): DecisionSesion {
   if (!r) return "ignorar";
   if (r.status === "running" || r.status === "cancel_requested") {
     return POLITICA_SESION_EN_CURSO === "bloquear" ? "bloquear" : "ignorar";
   }
-  if (r.status === "pending") {
-    const v = r.venceEn as { toMillis?: () => number } | null | undefined;
-    const venceMs = v && typeof v.toMillis === "function" ? v.toMillis() : null;
-    if (venceMs !== null && ahoraMs >= venceMs + MARGEN_RELOJ_MS) return "ignorar"; // vencida: ya no puede iniciarse
-    return "cancelar";
-  }
+  if (r.status === "pending") return "cancelar"; // toda pending, vencida o no: el reloj del cliente no decide
   return "ignorar"; // terminales y estados desconocidos
 }
 
@@ -140,8 +140,9 @@ export interface OpcionesArchivar {
   ejecutarTransaccion?: typeof runTransaction;
   /** Tope de tiempo (ms). Sin red, runTransaction tarda ~5 min en rendirse. Por defecto 20000. */
   tiempoMaxMs?: number;
-  /** Reloj inyectable (ms epoch) para decidir si una pending ya venció. Por defecto Date.now. */
-  ahora?: () => number;
+  /** Inyectables en pruebas (fallos de lectura). Por defecto getDoc / consulta de dispositivos propios del SDK web. */
+  leerDoc?: typeof getDoc;
+  listarDispositivos?: (db: Firestore, uid: string) => Promise<string[]>;
 }
 
 function conTope<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -166,15 +167,19 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
   }
   if (typeof o.uid !== "string" || o.uid.length === 0) throw err("uid_invalido");
   const run = o.ejecutarTransaccion ?? runTransaction;
-  const ahora = o.ahora ?? (() => Date.now());
+  const leer = o.leerDoc ?? getDoc;
+  const listar = o.listarDispositivos ?? dispositivosPropios;
   try {
     const refPac = doc(o.db, "pacientes", o.pacienteId);
-    // Lectura previa (fuera de la transacción): la lista de dispositivos solo hace falta si el paciente tiene pid y no está archivado.
-    const previo = await conTope(getDoc(refPac), 10000).catch(() => null);
-    const dPrevio = previo && previo.exists() ? (previo.data() as { pid?: unknown; status?: unknown }) : null;
+    // Lectura previa (fuera de la transacción). FALLA CERRADO: sin .catch; cualquier error aborta sin escribir.
+    const previo = await conTope(leer(refPac), 10000);
+    const dPrevio = previo.exists() ? (previo.data() as { pid?: unknown; status?: unknown }) : null;
+    const pidPrevio = dPrevio && typeof dPrevio.pid === "string" ? dPrevio.pid : "";
     let dispositivos: string[] = [];
-    if (dPrevio && typeof dPrevio.pid === "string" && dPrevio.pid.length > 0 && dPrevio.status !== "archivado") {
-      dispositivos = await dispositivosPropios(o.db, o.uid);
+    let dispositivosCargados = false;
+    if (pidPrevio.length > 0 && dPrevio?.status !== "archivado") {
+      dispositivos = await listar(o.db, o.uid); // si falla, el archivado falla
+      dispositivosCargados = true;
       if (dispositivos.length > MAX_DISPOSITIVOS_POR_ARCHIVADO) throw err("limite_dispositivos");
     }
     return await conTope(
@@ -188,8 +193,9 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
         // 1) TODAS las lecturas antes de escribir.
         const pid = typeof datos.pid === "string" ? datos.pid : "";
         const aCancelar: { ref: DocumentReference; clave: string }[] = [];
+        // Fallo cerrado: con pid hace falta haber cargado los dispositivos para ESE mismo pid; si no, se reintenta.
+        if (pid && (!dispositivosCargados || pid !== pidPrevio)) throw err("conflicto");
         if (pid && dispositivos.length > 0) {
-          const ahoraMs = ahora();
           for (const dev of dispositivos) {
             const cur = await tx.get(doc(o.db, "dispositivos", dev, "sesion_activa", "current"));
             if (!cur.exists()) continue;
@@ -198,9 +204,9 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
             const refReg = doc(o.db, "dispositivos", dev, "sesiones_registro", sid);
             const reg = await tx.get(refReg);
             if (!reg.exists()) continue;
-            const r = reg.data() as { patientId?: unknown; status?: unknown; venceEn?: unknown };
+            const r = reg.data() as { patientId?: unknown; status?: unknown };
             if (r.patientId !== pid) continue;
-            const d = decidirSesion(r, ahoraMs);
+            const d = decidirSesion(r);
             if (d === "bloquear") throw err("sesion_en_curso");
             if (d === "cancelar") aCancelar.push({ ref: refReg, clave: `${dev}/${sid}` });
           }
