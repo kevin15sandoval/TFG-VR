@@ -7,11 +7,12 @@ import {
   ChevronRight, ArrowRight, RotateCcw, Headset, Activity,
   Calendar, Download, Filter, Target, Trophy, User,
   BarChart3, Gem, ArrowLeft, Zap, Layers, Crosshair,
-  Pencil, Trash2, X, Save, Bell, Monitor, Lock, ChevronDown,
+  Pencil, Trash2, Archive, X, Save, Bell, Monitor, Lock, ChevronDown,
   Loader2, LogOut,
 } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { logout } from "./auth";
+import { pacienteArchivado, reescribirSesiones } from "./patientIdentity";
 import {
   LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -20,7 +21,7 @@ import { generatePatientReport } from "./pdfReport";
 import type { Patient, SessionRecord, SessionConfig, Screen } from "./types";
 import {
   subscribePatients, subscribeSessions,
-  addPatient, updatePatient, deletePatient,
+  addPatient, updatePatient, archivePatient,
   updateSession, publishActiveSession,
   createDeviceLink, subscribeDeviceLink, sendSessionToDevice, db,
 } from "./db";
@@ -517,16 +518,19 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function ConfirmDialog({ message, onConfirm, onCancel }: { message: string; onConfirm: () => void; onCancel: () => void }) {
+function ConfirmDialog({ message, onConfirm, onCancel, title = "¿Confirmar eliminación?", confirmLabel = "Eliminar", icon = "trash" }: {
+  message: string; onConfirm: () => void; onCancel: () => void;
+  title?: string; confirmLabel?: string; icon?: "trash" | "archive";
+}) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
-        <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4"><Trash2 size={20} className="text-rose-500" /></div>
-        <h3 className="text-base font-bold text-slate-800 text-center mb-2">¿Confirmar eliminación?</h3>
+        <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4">{icon === "archive" ? <Archive size={20} className="text-rose-500" /> : <Trash2 size={20} className="text-rose-500" />}</div>
+        <h3 className="text-base font-bold text-slate-800 text-center mb-2">{title}</h3>
         <p className="text-sm text-slate-500 text-center mb-6">{message}</p>
         <div className="flex gap-3">
           <button onClick={onCancel} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer transition-all">Cancelar</button>
-          <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold cursor-pointer transition-all">Eliminar</button>
+          <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold cursor-pointer transition-all">{confirmLabel}</button>
         </div>
       </div>
     </div>
@@ -545,7 +549,7 @@ function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
   const [age, setAge] = useState(String(initial?.age ?? ""));
   const [affectedSide, setAffectedSide] = useState(initial?.affectedSide ?? "Izquierdo");
   const [diagnosis, setDiagnosis] = useState(initial?.diagnosis ?? DIAGNOSES[0]);
-  const [status, setStatus] = useState<"activo" | "inactivo">(initial?.status ?? "activo");
+  const [status, setStatus] = useState<"activo" | "inactivo">(initial?.status === "inactivo" ? "inactivo" : "activo");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -875,12 +879,13 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
 
 // ─── SCREEN: PATIENTS (CRUD) ──────────────────────────────────────────────────
 
-function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, onViewProfile, initialEditTarget, onEditComplete }: {
-  patients: Patient[];
+function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, onEdit, onArchive, onViewProfile, initialEditTarget, onEditComplete }: {
+  patients: Patient[];            // SOLO no archivados (listado activo)
+  archivedPatients: Patient[];    // archivados: solo lectura (historial conservado)
   onSelectPatient: (p: Patient) => void;
   onAdd: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
   onEdit: (id: string, p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
-  onDelete: (id: string) => void;
+  onArchive: (id: string) => void;
   onViewProfile: (p: Patient) => void;
   initialEditTarget?: Patient | null;
   onEditComplete?: () => void;
@@ -888,7 +893,8 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
   const [query, setQuery] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [editTarget, setEditTarget] = useState<Patient | null>(initialEditTarget || null);
-  const [deleteTarget, setDeleteTarget] = useState<Patient | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Patient | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [filterStatus, setFilterStatus] = useState<"all" | "activo" | "inactivo">("all");
 
   // Si viene initialEditTarget, abrir el modal automáticamente
@@ -916,7 +922,7 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
       <div className="flex items-center justify-between mb-7">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Pacientes</h1>
-          <p className="text-slate-500 text-sm mt-0.5">{patients.filter(p => p.status === "activo").length} activos · {patients.length} total</p>
+          <p className="text-slate-500 text-sm mt-0.5">{patients.filter(p => p.status === "activo").length} activos · {patients.length} total · {archivedPatients.length} archivados</p>
         </div>
         <button onClick={() => setShowAdd(true)} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-blue-200 transition-all cursor-pointer">
           <Plus size={15} /> Añadir paciente
@@ -952,7 +958,7 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
               </div>
               <div className="flex gap-1">
                 <button onClick={() => setEditTarget(p)} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
-                <button onClick={() => setDeleteTarget(p)} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors"><Trash2 size={13} /></button>
+                <button onClick={() => setArchiveTarget(p)} disabled={p.status !== "activo"} title={p.status === "activo" ? "Archivar paciente" : "Solo se archivan pacientes activos"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs mb-4">
@@ -992,11 +998,34 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
           <PatientForm initial={editTarget} usedColorIdxs={usedColors} onSave={(data) => { onEdit(editTarget.id, data); setEditTarget(null); onEditComplete?.(); }} onClose={() => { setEditTarget(null); onEditComplete?.(); }} />
         </Modal>
       )}
-      {deleteTarget && (
+      {archivedPatients.length > 0 && (
+        <div className="mt-8">
+          <button onClick={() => setShowArchived(v => !v)} className="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer">
+            {showArchived ? "Ocultar" : "Mostrar"} pacientes archivados ({archivedPatients.length})
+          </button>
+          {showArchived && (
+            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">
+              {archivedPatients.map(p => (
+                <Card key={p.id} className="p-4 bg-slate-50">
+                  <div className="font-bold text-slate-700 text-sm">{p.name}</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Archivado · historial conservado · sin sesiones nuevas</div>
+                  <button onClick={() => onViewProfile(p)} className="mt-3 w-full py-2 bg-white hover:bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200">
+                    <User size={13} /> Ver historial
+                  </button>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {archiveTarget && (
         <ConfirmDialog
-          message={`¿Eliminar a ${deleteTarget.name}? Se eliminarán también todas sus sesiones.`}
-          onConfirm={() => { onDelete(deleteTarget.id); setDeleteTarget(null); }}
-          onCancel={() => setDeleteTarget(null)}
+          icon="archive"
+          title="¿Archivar paciente?"
+          confirmLabel="Archivar"
+          message={`¿Archivar a ${archiveTarget.name}? Su historial y sus resultados se conservan, pero no podrá recibir sesiones nuevas y no se puede deshacer desde la plataforma.`}
+          onConfirm={() => { onArchive(archiveTarget.id); setArchiveTarget(null); }}
+          onCancel={() => setArchiveTarget(null)}
         />
       )}
     </div>
@@ -2328,7 +2357,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
             <Calendar size={14} className="text-slate-400" /> Historial de sesiones ({totalSessions})
           </h3>
           <button onClick={onDelete} className="flex items-center gap-1.5 text-xs text-rose-500 hover:text-rose-600 font-semibold cursor-pointer transition-colors">
-            <Trash2 size={12} /> Eliminar paciente
+            <Archive size={12} /> Archivar paciente
           </button>
         </div>
         {totalSessions === 0 ? (
@@ -2730,7 +2759,7 @@ export default function App({ user }: { user: FirebaseUser }) {
   const location = useLocation();
   const [screen, setScreen] = useState<Screen>("dashboard");
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [rawSessions, setSessions] = useState<SessionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionsError, setSessionsError] = useState(false);
@@ -2768,6 +2797,17 @@ export default function App({ user }: { user: FirebaseUser }) {
       () => { setSessionsError(true); setSessionsLoading(false); });
     return () => { unsubP(); unsubS(); };
   }, []);
+
+  // Archivados: se conservan en la lista COMPLETA (historial/resultados/perfil) pero no en los listados activos
+  // ni al elegir paciente para una sesión nueva.
+  const activePatients = useMemo(() => patients.filter(p => !pacienteArchivado(p)), [patients]);
+  const archivedPatients = useMemo(() => patients.filter(p => pacienteArchivado(p)), [patients]);
+  // Las sesiones nuevas de la Quest llevan patientId = pid; se reescriben (en memoria, sin migrar nada) al id del
+  // paciente. Un pid ambiguo NO se asigna a nadie (se marca identidadAmbigua). Las sesiones antiguas quedan intactas.
+  const sessions = useMemo(
+    () => reescribirSesiones(rawSessions as unknown as Array<{ patientId?: unknown }>, patients) as unknown as SessionRecord[],
+    [rawSessions, patients],
+  );
 
   function showToast(msg: string, type: "success" | "error" = "success") {
     setToast({ msg, type });
@@ -2812,11 +2852,16 @@ export default function App({ user }: { user: FirebaseUser }) {
     } catch { showToast("Error al actualizar el paciente", "error"); }
   }
 
-  async function handleDeletePatient(id: string) {
+  // Archivado lógico (sustituye al borrado en cascada): conserva el paciente y todas sus sesiones.
+  async function handleArchivePatient(id: string): Promise<boolean> {
     try {
-      await deletePatient(id);
-      showToast("Paciente eliminado");
-    } catch { showToast("Error al eliminar el paciente", "error"); }
+      await archivePatient(id);
+      showToast("Paciente archivado: su historial se conserva");
+      return true;
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? e.message : "Error al archivar el paciente", "error");
+      return false;
+    }
   }
 
   async function handleUpdateSessionNotes(sessionId: string, notes: string) {
@@ -2829,6 +2874,7 @@ export default function App({ user }: { user: FirebaseUser }) {
   // ── SESSION FLOW ──────────────────────────────────────────────────────────
 
   function handleSelectPatient(p: Patient) {
+    if (pacienteArchivado(p)) { showToast("El paciente está archivado: no puede recibir sesiones nuevas", "error"); return; }
     setPendingPatient(p);
     setScreen("new-session");
   }
@@ -2896,20 +2942,20 @@ export default function App({ user }: { user: FirebaseUser }) {
         )}
 
         {screen === "dashboard" && (
-          <DashboardScreen patients={patients} sessions={sessions}
+          <DashboardScreen patients={activePatients} sessions={sessions}
             onNewSession={() => navigate("new-session")} onViewHistory={() => navigate("history")}
             onPatients={() => navigate("patients")} onSelectPatient={handleSelectPatient} />
         )}
         {screen === "patients" && (
-          <PatientsScreen patients={patients} onSelectPatient={handleSelectPatient}
-            onAdd={handleAddPatient} onEdit={handleEditPatient} onDelete={handleDeletePatient}
+          <PatientsScreen patients={activePatients} archivedPatients={archivedPatients} onSelectPatient={handleSelectPatient}
+            onAdd={handleAddPatient} onEdit={handleEditPatient} onArchive={handleArchivePatient}
             onViewProfile={handleViewProfile} 
             initialEditTarget={editFromProfile ? profilePatient : null}
             onEditComplete={() => { setEditFromProfile(false); setProfilePatient(null); }} />
         )}
         {screen === "new-session" && (
           <NewSessionScreen key={`${pendingPatient?.id ?? "fresh"}-${pendingGame}`}
-            patients={patients} sessions={sessions} initialPatient={pendingPatient}
+            patients={activePatients} sessions={sessions} initialPatient={pendingPatient}
             initialGame={pendingGame} onLaunch={handleLaunch} />
         )}
         {screen === "minigames" && <MinigamesScreen onStartSession={handleStartFromMinigames} onViewSpec={handleViewGameSpec} />}
@@ -2944,9 +2990,8 @@ export default function App({ user }: { user: FirebaseUser }) {
             onBack={() => navigate("patients")}
             onStartSession={(p) => { handleSelectPatient(p); }}
             onEdit={() => { setEditFromProfile(true); navigate("patients"); }}
-            onDelete={async () => {
-              await handleDeletePatient(profilePatient.id);
-              navigate("patients");
+            onArchive={async () => {
+              if (await handleArchivePatient(profilePatient.id)) navigate("patients");
             }}
             onUpdateSessionNotes={handleUpdateSessionNotes}
             onViewSessionDetail={handleViewSessionDetail}

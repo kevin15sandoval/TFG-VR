@@ -37,13 +37,16 @@ export interface Patient {
   progress: number;
   diagnosis: string;
   sessions: number;
-  status: "activo" | "inactivo";
+  status: "activo" | "inactivo" | "archivado";
   colorIdx: number;
   notes: string;
   // Identidad pseudónima (PR5c-3a). Opcionales: la asigna app/patientIdentity.ts de forma perezosa; inmutables.
   pid?: string;        // 22 car. base64url, opaco; es lo que la Quest recibe como patientId
   alias?: string;      // P-001, P-002... (los pacientes legados pueden tener texto libre hasta que se les asigne)
   aliasNum?: number;
+  // Archivado lógico (PR5c-3c): solo presentes si status === "archivado". Los escriben las transiciones de archivePatient.
+  archivadoEn?: unknown;   // Timestamp de Firestore (servidor)
+  archivadoPor?: string;   // uid del clínico
 }
 
 export interface MovementSummary {

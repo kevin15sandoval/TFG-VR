@@ -7,7 +7,9 @@ import {
   onSnapshot, query, orderBy, serverTimestamp,
   Timestamp, writeBatch, getDocs, where, limit,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { db, auth } from "./firebase";
+import { archivarPaciente } from "./patientArchive";
+import { exigirPacienteActivo } from "./patientIdentity";
 import { sortRawSessionsDesc } from "./utils/sessionHistory";
 import type { Patient, SessionRecord, SessionConfig } from "./types";
 
@@ -47,19 +49,15 @@ export async function updatePatient(id: string, data: Partial<Omit<Patient, "id"
   });
 }
 
-/** Eliminar paciente y todas sus sesiones */
-export async function deletePatient(id: string) {
-  const batch = writeBatch(db);
-
-  // Eliminar todas las sesiones del paciente
-  const sessSnap = await getDocs(
-    query(collection(db, COL_SESSIONS), where("patientId", "==", String(id)))
-  );
-  sessSnap.forEach(d => batch.delete(d.ref));
-
-  // Eliminar el paciente
-  batch.delete(doc(db, COL_PATIENTS, String(id)));
-  return batch.commit();
+/**
+ * Archivar paciente (PR5c-3c). Sustituye al borrado en cascada: el paciente y TODAS sus sesiones se conservan;
+ * solo cambia status -> 'archivado' (+ archivadoEn/archivadoPor). Ver app/patientArchive.ts y firestore.rules.next.
+ * Requiere que firestore.rules.next esté desplegada: con las reglas ACTUALES el estado 'archivado' no es válido.
+ */
+export async function archivePatient(id: string) {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error("No hay sesión de clínico iniciada: no se puede archivar.");
+  return archivarPaciente({ db, pacienteId: String(id), uid });
 }
 
 // ── SESIONES ──────────────────────────────────────────────────────────────────
@@ -152,10 +150,7 @@ export async function updateSession(id: string, data: Partial<Omit<SessionRecord
   });
 }
 
-/** Eliminar una sesión */
-export async function deleteSession(id: string) {
-  return deleteDoc(doc(db, COL_SESSIONS, String(id)));
-}
+// Las sesiones (resultados clínicos) NO se borran desde la web: ver firestore.rules.next (delete: false).
 
 // ── SEED — datos iniciales ────────────────────────────────────────────────────
 // Solo se ejecuta si Firestore está vacío (primera vez)
@@ -207,6 +202,7 @@ export async function publishActiveSession(
   patient: Patient,
   sessionId: string
 ) {
+  exigirPacienteActivo(patient); // un paciente archivado no recibe sesiones nuevas (PR5c-3c)
   return setDoc(doc(db, COL_ACTIVE_SESSION, "current"), {
     patientId:    patient.id,
     patientName:  patient.name,

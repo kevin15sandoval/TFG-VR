@@ -33,7 +33,7 @@ export function PatientModal({ isOpen, onClose, patient, onSuccess }: PatientMod
         affectedSide: patient.affectedSide,
         diagnosis: patient.diagnosis,
         notes: patient.notes || "",
-        status: patient.status,
+        status: patient.status === "inactivo" ? "inactivo" : "activo", // un archivado no se edita
       });
       setSelectedColorIdx(patient.colorIdx);
     } else {
