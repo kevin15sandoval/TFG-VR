@@ -1,6 +1,19 @@
-# Pruebas de reglas de Firestore (F0)
+# Pruebas de reglas de Firestore
 
-Suite que carga `Plataforma_Clinica/firestore.rules` (reglas versionadas ACTUALES, sin modificar) en el emulador local de Firestore y comprueba el comportamiento con usuario no autenticado y autenticado (token genérico), usando solo datos sintéticos.
+Hay DOS conjuntos de reglas, y cada suite valida exactamente uno de ellos:
+
+| Suite (`tests/rules/`) | Reglas que carga | Estado de esas reglas |
+|---|---|---|
+| `firestore.rules.test.mjs`, `anonymous-auth.characterization.test.mjs` | `firestore.rules` (ACTUALES) | Las que hay desplegadas/versionadas hoy; se prueban SIN modificar. Los `[HALLAZGO]` describen su estado actual. |
+| `roles.rules-next.test.mjs`, `alias-pid.rules-next.test.mjs`, `archive.rules-next.test.mjs`, `session-lifecycle.rules-next.test.mjs` | `firestore.rules.next` (CANDIDATAS) | Propuesta, NO desplegada. Contiene roles, alias/pid, ciclo de vida de sesiones y el estado `archivado`. |
+
+La suite base (`firestore.rules.test.mjs`) carga `firestore.rules` (reglas versionadas ACTUALES, sin modificar) en el emulador local de Firestore y comprueba el comportamiento con usuario no autenticado y autenticado (token genérico), usando solo datos sintéticos.
+
+> **Nota de despliegue (importante).** El orden correcto es **primero las reglas, después la web**.
+> Con las reglas ACTUALES (`firestore.rules`) el estado `status: 'archivado'` NO es un valor válido del contrato: no
+> las define (cualquier usuario autenticado escribe `pacientes` sin validación), por lo que no garantizan
+> `archivadoEn`/`archivadoPor`, la irreversibilidad ni el rol. Solo `firestore.rules.next` lo define y lo protege. Desplegar reglas requiere la
+> **aprobación explícita del autor**; ningún agente ni script de este repositorio las despliega.
 
 ## Ejecución
 
