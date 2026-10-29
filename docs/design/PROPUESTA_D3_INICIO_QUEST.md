@@ -1,3 +1,5 @@
+> **Actualizado con mediciones reales: ver `MEDICIONES_D3.md` (prevalece sobre este texto).**
+
 # Propuesta D-3 — Impedir que la Quest inicie la sesión de un paciente que ya no está activo
 
 Estado: **PROPUESTA PARA CODEX Y EL AUTOR. NO APLICADA.** No se modifica ninguna regla de `pending → running` ni el contrato compartido
@@ -16,7 +18,7 @@ tarde). Hoy la regla de inicio no mira al paciente, así que la Quest podría in
 | | Descripción | Seguridad | Coste | Impacto en la Quest |
 |---|---|---|---|---|
 | **A** | No hacer nada. Se confía en la cancelación del cliente web. | Hueco residual documentado. | Ninguno. | Ninguno. |
-| **B** | La regla `pending → running` exige además `pidPublicable(patientId, patientAlias)` (índice + paciente `activo`). | Cierra el hueco **en servidor**, también para dispositivos ajenos y carreras. | +2 documentos leídos en el inicio (de 2 a ~4; límite 10 por evaluación). **HIPÓTESIS: no medido para el inicio** (solo se midió la publicación). | El rechazo llega como **403** indistinguible, a simple vista, de otros 403. **Exige que la Quest diagnostique** (§4). |
+| **B** | La regla `pending → running` exige además `pidPublicable(patientId, patientAlias)` (índice + paciente `activo`). | Cierra el hueco **en servidor**, también para dispositivos ajenos y carreras. | +2 documentos leídos en el inicio (**MEDIDO: de 2 a 6 de 10** accesos; ver `MEDICIONES_D3.md`). | El rechazo llega como **403** indistinguible, a simple vista, de otros 403. **Exige que la Quest diagnostique** (§4). |
 | **C** | La web marca la `pending` como no iniciable (escritura extra). | Débil: mismo problema de alcance (dispositivos ajenos). | Escrituras y permisos nuevos sobre registros. | Ninguno. **Descartada.** |
 
 **Recomendación:** B **con** el protocolo de diagnóstico de §4, solo si Codex lo acepta e implementa y lo prueba en su emulador. Hasta entonces, A.
@@ -46,7 +48,7 @@ Se ejecuta **solo** cuando el `PATCH pending → running` devuelve un error. Tod
 | Sin respuesta, timeout, error de conexión | **Resultado desconocido** (el PATCH pudo aplicarse). | Ir al Paso 1; no asumir fallo. |
 | 5xx / 429 / 503 | Error temporal. | Reintento acotado con espera creciente (máx. N). Tras agotarlo: Hub con «sin conexión», **sin tocar vínculo ni sesión**. |
 | 401 | Token caducado. | Renovar **una vez** y repetir. Si persiste: problema de autenticación, no de vínculo; tratar como error temporal. |
-| 404 | **Hipótesis, sin verificar:** un PATCH REST sobre un documento inexistente se evalúa como *create* y la Quest no puede crear, así que lo esperable es un **403**, no un 404 (solo habría 404 con precondición `currentDocument.exists=true`, y tampoco está demostrado). | Si llega 404: descartar el id y volver al Hub. Si el registro no existe y llega 403: lo resolverá el diagnóstico (Paso 3 daría 404 en el GET). A medir en el emulador antes de fijar el protocolo. |
+| 404 | **MEDIDO: no aparece nunca en escrituras** (inexistente = 403 en todas las variantes; ver `MEDICIONES_D3.md`). | Tratar un hipotético 404 como ausencia, pero el caso real llega como 403 y lo resuelve el diagnóstico (el GET del registro dará 404). |
 | 409 (aborted) | Contención del backend (las reglas no devuelven 409). | Reintento acotado. **Un reintento tras un PATCH que sí se aplicó dará 403 (ya `running`)**: ese 403 debe pasar por el diagnóstico y llegar a «ya iniciada» (Paso 3). |
 | **403** | **Ambiguo.** | **Paso 1.** |
 
@@ -65,7 +67,7 @@ Se ejecuta **solo** cuando el `PATCH pending → running` devuelve un error. Tod
 - 404/inexistente → sin sesión; Hub.
 - Igual a `sid` → Paso 3.
 
-**Paso 3 — `GET .../sesiones_registro/{sid}`** y la hora del **servidor** (cabecera `Date` de la respuesta; no el reloj local de la gafa)
+**Paso 3 — `GET .../sesiones_registro/{sid}`** y la hora del **servidor** (**`readTime` de un `batchGet`** de `dispositivos/{yo}`; el emulador NO envía cabecera `Date`; no usar el reloj local de la gafa)
 
 | `status` leído | Conclusión |
 |---|---|
@@ -99,7 +101,7 @@ la gafa solo sabe «no iniciable».
 ## 5. Qué pondría la web si se aprueba B (NO aplicado)
 
 1. Regla: en la rama `esQ() && pending → running`, añadir `&& pidPublicable(resource.data.patientId, resource.data.patientAlias)`.
-2. Pruebas de reglas: inicio con paciente activo OK; inactivo/archivado/sin índice/alias distinto → denegado; sesión **ya `running`** de un paciente luego desactivado **sigue cerrándose** (el cierre no cambia); presupuesto a MEDIR en el inicio (hipótesis: ~4 documentos; no medido).
+2. Pruebas de reglas: inicio con paciente activo OK; inactivo/archivado/sin índice/alias distinto → denegado; sesión **ya `running`** de un paciente luego desactivado **sigue cerrándose** (el cierre no cambia); presupuesto medido: 6 de 10 (re-medir si cambia la regla).
 3. Pruebas de emulador con una Quest real (token anónimo REAL) por REST, ejecutando exactamente el protocolo de §4 contra los 5 escenarios.
 4. Actualizar `CONTRATO_WEB_QUEST.md` §2 y §4 **solo** tras la confirmación de Codex.
 
@@ -107,13 +109,13 @@ la gafa solo sabe «no iniciable».
 
 1. Confirmar que **no** interpreta todo `permission-denied` como pérdida de vínculo (ya sucede hoy con vencida/cancelada/sustituida) y que implementará el árbol de §4.
 2. Confirmar qué lecturas de diagnóstico ya hace y cuáles añadiría (máx. 3 GET por diagnóstico).
-3. Confirmar que usa la hora del servidor (cabecera `Date`) y no el reloj local para decidir «vencida».
+3. Confirmar que usa la hora del servidor (`readTime` de `batchGet`) y no el reloj local para decidir «vencida».
 4. Proponer cambios al protocolo antes de que la web toque reglas. Cualquier desacuerdo se resuelve en `CONTRATO_WEB_QUEST.md`.
 
 ## 7. Limitaciones y riesgos
 
 - La conclusión «paciente no activo» es **por eliminación**; si en el futuro una regla nueva añade otra causa de 403, la Quest la leerá igual como «no iniciable» (comportamiento seguro: no desvincula).
-- La hora del servidor por cabecera `Date` es aproximada (segundos), puede faltar o venir de una caché intermedia. En el borde de `venceEn` solo cambia la **etiqueta** («vencida» frente a «no iniciable»); el resultado es el mismo: descartar la sesión. No hay holgura en ese borde.
+- La hora del servidor (`readTime`) es aproximada (segundos). En el borde de `venceEn` solo cambia la **etiqueta** («vencida» frente a «no iniciable»); el resultado es el mismo: descartar la sesión. No hay holgura en ese borde.
 - **Resultado desconocido tras reintentos agotados** (timeout o 5xx): si el PATCH sí se aplicó, la sesión queda `running` sin nadie jugando hasta el cierre forzado del propietario (`duration` + 30 min). Mitigación propuesta: al recuperar la red, la Quest ejecuta el diagnóstico del `sid` marcado como `intentando_iniciar` y, si está `running`, la reanuda o la cierra como `interrupted` (motivo `error`) según decida Codex.
 - Un paciente reactivado no «resucita» sesiones canceladas: hay que publicar una sesión nueva.
 - No cubre a una sesión ya `running` cuyo paciente se desactiva después: esa se cierra con normalidad y conserva su resultado (decisión D-1).
