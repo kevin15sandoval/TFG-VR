@@ -18,7 +18,7 @@ tarde). Hoy la regla de inicio no mira al paciente, así que la Quest podría in
 | | Descripción | Seguridad | Coste | Impacto en la Quest |
 |---|---|---|---|---|
 | **A** | No hacer nada. Se confía en la cancelación del cliente web. | Hueco residual documentado. | Ninguno. | Ninguno. |
-| **B** | La regla `pending → running` exige además `pidPublicable(patientId, patientAlias)` (índice + paciente `activo`). | Cierra el hueco **en servidor**, también para dispositivos ajenos y carreras. | +2 documentos leídos en el inicio (**MEDIDO: de 2 a 6 de 10** accesos; ver `MEDICIONES_D3.md`). | El rechazo llega como **403** indistinguible, a simple vista, de otros 403. **Exige que la Quest diagnostique** (§4). |
+| **B** | La regla `pending → running` exige además `pidPublicable(patientId, patientAlias)` (índice + paciente `activo`). | Cierra el hueco **en servidor**, también para dispositivos ajenos y carreras. | +2 documentos leídos en el inicio (**medido en emulador: de 2 a 6 de 10**; probablemente sobrestima; ver `MEDICIONES_D3.md`). | El rechazo llega como **403** indistinguible, a simple vista, de otros 403. **Exige que la Quest diagnostique** (§4). |
 | **C** | La web marca la `pending` como no iniciable (escritura extra). | Débil: mismo problema de alcance (dispositivos ajenos). | Escrituras y permisos nuevos sobre registros. | Ninguno. **Descartada.** |
 
 **Recomendación:** B **con** el protocolo de diagnóstico de §4, solo si Codex lo acepta e implementa y lo prueba en su emulador. Hasta entonces, A.
@@ -48,7 +48,7 @@ Se ejecuta **solo** cuando el `PATCH pending → running` devuelve un error. Tod
 | Sin respuesta, timeout, error de conexión | **Resultado desconocido** (el PATCH pudo aplicarse). | Ir al Paso 1; no asumir fallo. |
 | 5xx / 429 / 503 | Error temporal. | Reintento acotado con espera creciente (máx. N). Tras agotarlo: Hub con «sin conexión», **sin tocar vínculo ni sesión**. |
 | 401 | Token caducado. | Renovar **una vez** y repetir. Si persiste: problema de autenticación, no de vínculo; tratar como error temporal. |
-| 404 | **MEDIDO: no aparece nunca en escrituras** (inexistente = 403 en todas las variantes; ver `MEDICIONES_D3.md`). | Tratar un hipotético 404 como ausencia, pero el caso real llega como 403 y lo resuelve el diagnóstico (el GET del registro dará 404). |
+| 404 | **Medido en emulador: no aparece en escrituras** (inexistente = 403 en todas las variantes; ver `MEDICIONES_D3.md`). | Tratar un hipotético 404 como ausencia, pero el caso real llega como 403 y lo resuelve el diagnóstico (el GET del registro dará 404). |
 | 409 (aborted) | Contención del backend (las reglas no devuelven 409). | Reintento acotado. **Un reintento tras un PATCH que sí se aplicó dará 403 (ya `running`)**: ese 403 debe pasar por el diagnóstico y llegar a «ya iniciada» (Paso 3). |
 | **403** | **Ambiguo.** | **Paso 1.** |
 
@@ -56,7 +56,7 @@ Se ejecuta **solo** cuando el `PATCH pending → running` devuelve un error. Tod
 
 | Resultado | Conclusión |
 |---|---|
-| Error de red / 5xx | Inconcluyente: reintentar el diagnóstico. **No concluir nada.** |
+| Error de red / 5xx | Inconcluyente: reintentar el diagnóstico (máx. 3). **No concluir nada.** |
 | 200 y `estado != 'vinculado'` (`revocado`, `sin_vincular`) | **DISPOSITIVO DESVINCULADO.** Flujo actual de pérdida de vínculo. |
 | 403/404 en este GET | Anomalía de autenticación (el doc propio debería ser legible): renovar token una vez; si persiste, tratar como error temporal y **no** desvincular. |
 | 200 y `estado == 'vinculado'` | **El vínculo está intacto.** Continuar. Un 403 con vínculo intacto **nunca** se trata como desvinculación. |
@@ -76,7 +76,9 @@ Se ejecuta **solo** cuando el `PATCH pending → running` devuelve un error. Tod
 | `running` / `cancel_requested` | Ya iniciada. **Criterio propuesto para «es nuestra»:** antes de enviar el PATCH la Quest guarda de forma persistente el marcador `intentando_iniciar:{sid}`; si al diagnosticar encuentra ese marcador para ese `sid` y el registro está `running`, el PATCH previo se aplicó (un `deviceUid` identifica a una única instalación) → **continuar el juego**. Sin marcador: otra fuente la inició → Hub. Borrar el marcador al terminar. A validar con Codex. |
 | `completed` / `interrupted` | Ya terminada. Hub. |
 | `pending` y hora del servidor `>= venceEn` | **SESIÓN VENCIDA** (aún no marcada). Descartar. |
-| `pending`, vigente, `current == sid`, vínculo intacto, y aun así 403 | **NO INICIABLE por política del servidor** → con B esto significa *paciente no activo (inactivo/archivado) o identidad inconsistente*. Es una conclusión **por eliminación** (la gafa no puede leer `pacientes` ni el índice). |
+| `pending`, vigente, `current == sid`, vínculo intacto, **y el origen del diagnóstico fue un 403 real** | **NO INICIABLE por política del servidor** → con B esto significa *paciente no activo (inactivo/archivado) o identidad inconsistente*. Es una conclusión **por eliminación** (la gafa no puede leer `pacientes` ni el índice). |
+
+**Origen timeout / desconocido (sin 403 previo) y registro `pending` vigente:** el PATCH NO se aplicó → **reintento acotado** (máx. 3), nunca «no iniciable». Solo tras agotarlo, Hub con «sin conexión».
 
 **Paso 3 interrumpido:** si entre el Paso 1 y el Paso 3 se pierde el vínculo, el GET del registro dará 403. En ese caso **repetir desde el Paso 1** (una sola vez); no concluir «no iniciable» sin un Paso 1 limpio.
 
@@ -101,7 +103,7 @@ la gafa solo sabe «no iniciable».
 ## 5. Qué pondría la web si se aprueba B (NO aplicado)
 
 1. Regla: en la rama `esQ() && pending → running`, añadir `&& pidPublicable(resource.data.patientId, resource.data.patientAlias)`.
-2. Pruebas de reglas: inicio con paciente activo OK; inactivo/archivado/sin índice/alias distinto → denegado; sesión **ya `running`** de un paciente luego desactivado **sigue cerrándose** (el cierre no cambia); presupuesto medido: 6 de 10 (re-medir si cambia la regla).
+2. Pruebas de reglas: inicio con paciente activo OK; inactivo/archivado/sin índice/alias distinto → denegado; sesión **ya `running`** de un paciente luego desactivado **sigue cerrándose** (el cierre no cambia); presupuesto medido en emulador: 6 de 10 (re-medir si cambia la regla). Cierre de sesión `running` bajo B: no medido, cubrir con prueba de reglas.
 3. Pruebas de emulador con una Quest real (token anónimo REAL) por REST, ejecutando exactamente el protocolo de §4 contra los 5 escenarios.
 4. Actualizar `CONTRATO_WEB_QUEST.md` §2 y §4 **solo** tras la confirmación de Codex.
 

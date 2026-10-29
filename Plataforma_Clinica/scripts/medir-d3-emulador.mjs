@@ -1,10 +1,14 @@
 // Medición D-3 (Fase 5). Ejecutar SOLO contra un emulador local aislado, con puertos propios, p. ej.:
 //   RULES_FILE=firestore.rules.next firebase emulators:exec --config <cfg con auth 19099 y firestore 18080> --only firestore,auth --project demo-tfg-vr "node scripts/medir-d3-emulador.mjs"
 // Carga variantes de las reglas EN MEMORIA (no modifica firestore.rules.next). Aborta si los hosts no son 127.0.0.1.
+// AVISO: PISA las reglas y BORRA todos los datos del emulador al que apunte. Usar solo en una instancia PROPIA y aislada, nunca
+// junto a otras suites ni al emulador de desarrollo. Exige ALLOW_D3_MEDICION=1 y RULES_FILE.
 // MEDICIÓN D-3 (emulador aislado, datos sintéticos, REST puro como la Quest). No toca el repo ni las reglas versionadas:
 // carga variantes de firestore.rules.next EN MEMORIA vía la API del emulador.
 import { readFileSync } from 'node:fs';
 const FS = process.env.FIRESTORE_EMULATOR_HOST, AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+if (process.env.ALLOW_D3_MEDICION !== '1') throw new Error('falta ALLOW_D3_MEDICION=1 (el script pisa reglas y borra datos del emulador)');
+if (!process.env.RULES_FILE) throw new Error('falta RULES_FILE (ruta de firestore.rules.next)');
 if (!/^127\.0\.0\.1:\d+$/.test(FS ?? '') || !/^127\.0\.0\.1:\d+$/.test(AUTH ?? '')) throw new Error('solo emulador local');
 const P = 'demo-tfg-vr';
 const BASE = readFileSync(process.env.RULES_FILE, 'utf8').replace(/\r\n/g, '\n');
@@ -72,7 +76,6 @@ log('=== 1. DOCUMENTO INEXISTENTE (reglas actuales, Quest vinculada, current apu
   log(`commit REQUEST_TIME sin precondición        -> ${res(await commitInit(q.token, q.uid, SID))}`);
   log(`commit REQUEST_TIME exists=true             -> ${res(await commitInit(q.token, q.uid, SID, { exists: true }))}`);
   log(`PATCH plano {status} máscara status         -> ${res(await patchPlain(q.token, q.uid, SID, { status: 'running' }, ['status']))}`);
-  log(`PATCH plano iniciadaEn=cliente (existente?) -> (ver sección 2: PATCH plano nunca puede igualar request.time)`);
   const ex = await mundo();
   const a = await patchPlain(ex.token, ex.uid, SID, { status: 'running', iniciadaEn: new Date() }, ['status', 'iniciadaEn']);
   log(`PATCH plano con iniciadaEn=hora cliente, doc EXISTE y pending válido -> ${res(a)}  (la Quest DEBE usar :commit con REQUEST_TIME)`);
