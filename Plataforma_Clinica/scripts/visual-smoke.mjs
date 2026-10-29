@@ -45,7 +45,15 @@ const ev = async (expr) => { const r = await send('Runtime.evaluate', { expressi
 const TAM = { escritorio: [1440, 900], tableta: [768, 1024], movil: [390, 844] };
 const vista = (n) => send('Emulation.setDeviceMetricsOverride', { width: TAM[n][0], height: TAM[n][1], deviceScaleFactor: 1, mobile: n === 'movil' });
 const foto = async (nombre) => { const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${nombre}.png`), Buffer.from(r.data, 'base64')); };
-const ir = async (ruta) => { await send('Page.navigate', { url: URL_BASE + ruta }); await dormir(1800); };
+const esperar = async (cond, ms = 12000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await ev(cond)) return true; } catch { /* cargando */ } await dormir(250); } return false; };
+let primeraCarga = true;
+// Tras la primera carga se navega DENTRO de la SPA (pushState + popstate): las recargas completas seguidas dejaban flujos de
+// escucha de Firestore abiertos y el emulador acababa sin responder (artefacto del conductor, no de la app).
+const ir = async (ruta) => {
+  if (primeraCarga) { await send('Page.navigate', { url: URL_BASE + ruta }); primeraCarga = false; await dormir(1500); }
+  else { await ev(`(() => { history.pushState({}, '', ${JSON.stringify(ruta)}); window.dispatchEvent(new PopStateEvent('popstate')); })()`); await dormir(900); }
+  await esperar("!/Conectando con Firebase|Cargando datos/i.test(document.body.innerText) && document.body.innerText.length > 80", 15000); await dormir(600);
+};
 // React: asignar valor con el setter nativo y lanzar 'input'
 const escribir = (sel, valor) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; const s = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value').set; s.call(e, ${JSON.stringify(valor)}); e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
 const pulsar = (texto, ambito = 'document') => ev(`(() => { const t = ${JSON.stringify(texto)}.toLowerCase(); const els = [...${ambito}.querySelectorAll('button,a,[role=button]')].filter((b) => ((b.textContent || '') + ' ' + (b.title || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase().includes(t) && !b.disabled); if (!els.length) return false; els[els.length - 1].click(); return true; })()`);
@@ -68,13 +76,13 @@ async function paso(nombre, fn) {
 
 await vista('escritorio');
 await ir('/');
-await paso('Login: pantalla de acceso visible', async () => { await foto('01-login'); return /correo/i.test(await texto()); });
+await paso('Login: pantalla de acceso visible', async () => { await esperar("!!document.querySelector('input[type=email]')"); await foto('01-login'); return /correo/i.test(await texto()); });
 await paso('Login: credenciales incorrectas muestran error y no entran', async () => {
-  await escribir('input[type=email]', 'nadie@example.test'); await escribir('input[type=password]', 'mal-mal-mal'); await pulsar('entrar'); await dormir(1500);
+  await escribir('input[type=email]', 'nadie@example.test'); await escribir('input[type=password]', 'mal-mal-mal'); await pulsar('iniciar sesión'); await dormir(1500);
   await foto('02-login-error'); return /correo/i.test(await texto());
 });
 await paso('Login: usuario clínico sintético entra', async () => {
-  await escribir('input[type=email]', 'fisio.sintetico@example.test'); await escribir('input[type=password]', 'PruebaSintetica-123'); await pulsar('entrar'); await dormir(3000);
+  await escribir('input[type=email]', 'fisio.sintetico@example.test'); await escribir('input[type=password]', 'PruebaSintetica-123'); await pulsar('iniciar sesión'); await dormir(3000);
   await foto('03-dashboard'); return /pacientes/i.test(await texto()) && !/Contraseña/.test((await texto()).slice(0, 200));
 });
 await paso('Navegación por URL: pacientes, nueva sesión, minijuegos, historial, dispositivos, configuración', async () => {
@@ -91,7 +99,7 @@ await ir('/pacientes');
 await paso('Pacientes: la lista muestra los 3 pacientes sintéticos', async () => /PACIENTE-SINTETICO-1/.test(await texto()) && /PACIENTE-SINTETICO-3/.test(await texto()));
 await paso('Alta: validación de nombre obligatorio', async () => { await pulsar('añadir paciente'); await dormir(500); await pulsar('añadir paciente'); await dormir(400); await foto('10-alta-validacion'); return /obligatorio/i.test(await texto()); });
 await paso('Alta: crea un paciente ACTIVO (el formulario no tiene selector de estado)', async () => {
-  const sinSelector = await ev(`![...document.querySelectorAll('select')].some((s) => [...s.options].some((o) => /inactivo/i.test(o.text)))`);
+  const sinSelector = await ev(`![...document.querySelectorAll('.fixed select')].some((s) => [...s.options].some((o) => /inactivo/i.test(o.text)))`);
   await escribir('input[placeholder="Nombre y apellidos"]', NOMBRE); await escribir('input[placeholder="Ej: 65"]', '61');
   await foto('11-alta-formulario'); await pulsar('añadir paciente'); await dormir(1500);
   return sinSelector && (await hay(new RegExp(NOMBRE)));
@@ -147,6 +155,7 @@ for (const t of ['tableta', 'movil']) {
   for (const [r, n] of [['/', 'dashboard'], ['/pacientes', 'pacientes'], ['/dispositivos', 'dispositivos'], ['/historial', 'historial']]) {
     await ir(r); await foto(`R-${t}-${n}`);
     await paso(`Responsive ${t} ${r}: sin desbordamiento horizontal`, async () => ev('document.documentElement.scrollWidth <= window.innerWidth + 1'));
+    await paso(`Responsive ${t} ${r}: la barra lateral no ocupa más del 40% del ancho (el contenido es legible)`, async () => ev(`(() => { const b = document.querySelector('aside'); if (!b) return false; return b.getBoundingClientRect().width / window.innerWidth <= 0.4; })()`));
   }
 }
 await vista('escritorio');

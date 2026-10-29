@@ -1,6 +1,6 @@
 # Validación visual de la plataforma clínica (NeuroVR) — guía y checklist
 
-Estado: **guía preparada; la ejecución manual NO está hecha.** El conductor automático (`scripts/visual-smoke.mjs`) se describe en §5 con el resultado de su última ejecución.
+Estado: **recorrido automático ejecutado (Chrome headless, emulador, datos sintéticos); la revisión humana manual NO está hecha.** Resultado y hallazgos en §6.
 Todo es **local, con emuladores y datos sintéticos**. Sin Firebase real, sin despliegues, sin datos clínicos reales. No interfiere con el worktree de Codex.
 
 ## 1. Requisitos (una vez)
@@ -95,3 +95,16 @@ Get-Content .visual-out\informe.md            # resumen PASS / FAIL / NO_IMPLEME
 ```
 Cubre acceso, navegación, alta/desactivar/reactivar/archivar, vincular, historial/resultados, capturas en 3 tamaños y desbordamiento horizontal, y registra los errores de consola. Marca el paso de publicar como `NO_IMPLEMENTADO`.
 **No sustituye la revisión humana** (jerarquía visual, textos, accesibilidad fina). Un FAIL puede ser un hallazgo real o un selector que cambió: mirar la captura `FAIL-N.png`.
+
+## 6. Resultado de la última ejecución automática (29-oct-2026, Chrome headless, emulador local, HEAD de la rama feat/022)
+`node scripts/visual-smoke.mjs` → **PASS 28 · FAIL 4 · NO_IMPLEMENTADO 1**. Una ejecución previa (sin la comprobación de la barra lateral) dio 24 PASS · 0 FAIL en dos pasadas seguidas.
+Cubre: acceso (incluido credenciales erróneas), navegación a las 6 pantallas, alta con validación, desactivar (cancelar y confirmar), inactivo excluido de «Nueva sesión», reactivar, archivar, vincular la Quest `PRUEBAS2`, historial y detalle de resultados, y capturas a 1440, 768 y 390 px. Capturas en `Plataforma_Clinica/.visual-out/` (no versionadas).
+
+**Hallazgos reales (no del conductor):**
+1. **FAIL — Móvil (390 px): la barra lateral no es responsive.** `app/App.tsx` define `<aside className="w-64 …">` fijo (256 px = 66 % del ancho) sin variantes responsive ni menú plegable; el contenido queda recortado (no hay scroll horizontal, simplemente se corta). En tableta (768 px) ocupa el 33 % y es aceptable. Es un defecto de diseño de la plataforma; **no se ha corregido** (fuera del alcance de esta tarea) y conviene tratarlo antes de afirmar que es «responsive».
+2. **Menor — el aviso emergente («Paciente desactivado») se superpone al botón «Añadir paciente»** en escritorio.
+3. **Menor — falta `favicon.ico` (404 en consola).**
+4. **Observación — el guard de acceso falla cerrado:** si Firestore no responde en 10 s muestra «Sin conexión» y no deja entrar. Es el comportamiento deseado.
+5. **Datos de demo:** en «Resultados» de las sesiones sembradas, Lado y Dificultad salen «—» porque el sembrado no los incluye; no es un defecto de la interfaz.
+
+**Limitaciones del conductor (no sustituye a una persona):** no valida jerarquía visual, textos ni accesibilidad fina. Los errores de consola esperados son el 400 del login erróneo intencionado y el favicon. Tras la primera carga navega dentro de la SPA (pushState): las recargas completas seguidas dejaban flujos de escucha de Firestore abiertos y el emulador dejaba de responder; se interpretó como artefacto del conductor y **no se ha demostrado** que la aplicación no pueda sufrirlo al recargar muchas veces.
