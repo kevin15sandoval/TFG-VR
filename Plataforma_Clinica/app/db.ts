@@ -8,7 +8,7 @@ import {
   Timestamp, writeBatch, getDocs, where, limit,
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
-import { archivarPaciente } from "./patientArchive";
+import { archivarPaciente, desactivarPaciente } from "./patientArchive";
 import { exigirPacienteActivo } from "./patientIdentity";
 import { sortRawSessionsDesc } from "./utils/sessionHistory";
 import type { Patient, SessionRecord, SessionConfig } from "./types";
@@ -58,6 +58,22 @@ export async function archivePatient(id: string) {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error("No hay sesión de clínico iniciada: no se puede archivar.");
   return archivarPaciente({ db, pacienteId: String(id), uid });
+}
+
+/**
+ * Desactivar paciente (Fase 5, D-1): activo -> inactivo, atómico. Cancela sus sesiones pendientes en tus Quest; si hay una
+ * sesión en curso NO se desactiva (error sesion_en_curso). Un inactivo no recibe sesiones nuevas.
+ * Requiere firestore.rules.next: con las reglas ACTUALES el cambio de estado va por la edición genérica.
+ */
+export async function deactivatePatient(id: string) {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error("No hay sesión de clínico iniciada: no se puede desactivar.");
+  return desactivarPaciente({ db, pacienteId: String(id), uid });
+}
+
+/** Reactivar paciente (inactivo -> activo): cambia SOLO status (+updatedAt); las reglas.next lo permiten solo así. */
+export async function reactivatePatient(id: string) {
+  return updateDoc(doc(db, COL_PATIENTS, String(id)), { status: "activo", updatedAt: serverTimestamp() });
 }
 
 // ── SESIONES ──────────────────────────────────────────────────────────────────

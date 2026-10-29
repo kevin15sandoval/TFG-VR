@@ -672,8 +672,18 @@ service cloud.firestore {
         && (
           (request.resource.data.status != 'archivado'
             && !('archivadoEn' in request.resource.data) && !('archivadoPor' in request.resource.data)
+            // Fase 5: la edicion generica NO cambia el estado (activo <-> inactivo tiene su propia rama (c) acotada).
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
             && (identidadIgual(request.resource.data, resource.data)
                 || primeraAsignacion(request.resource.data, resource.data, id)))
+          ||
+          // (c) Fase 5: activo <-> inactivo, tocando SOLO status (+ updatedAt). Las reglas NO pueden cancelar las
+          //     pendientes del paciente (no consultan el otro lado): la cancelacion atomica es de cliente
+          //     (desactivarPaciente); la garantia de servidor es que un inactivo no recibe sesiones NUEVAS (publicacion).
+          (resource.data.get('status', '') in ['activo', 'inactivo'] && request.resource.data.status in ['activo', 'inactivo']
+            && request.resource.data.status != resource.data.status
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && !('archivadoEn' in request.resource.data) && !('archivadoPor' in request.resource.data))
           ||
           (resource.data.status in ['activo', 'inactivo'] && request.resource.data.status == 'archivado'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'archivadoEn', 'archivadoPor'])

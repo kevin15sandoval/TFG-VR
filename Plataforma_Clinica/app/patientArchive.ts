@@ -46,12 +46,13 @@
 //    y la transacción se reintenta y acaba en sesion_en_curso; no se ha demostrado contención real (el emulador serializa).
 import {
   collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, where,
-  type Firestore, type DocumentReference,
+  type Firestore, type DocumentReference, type FieldValue,
 } from "firebase/firestore";
 
 export type CodigoErrorArchivado =
   | "paciente_inexistente"
   | "estado_no_archivable"   // estado desconocido: solo se archiva desde 'activo' o 'inactivo' (las reglas imponen lo mismo)
+  | "estado_no_desactivable" // Fase 5: solo se desactiva desde 'activo' (un archivado es terminal)
   | "sesion_en_curso"        // hay una sesión running/cancel_requested del paciente en una Quest propia
   | "limite_dispositivos"    // más dispositivos propios de los que caben en una transacción segura
   | "uid_invalido"
@@ -77,13 +78,14 @@ export class ErrorArchivado extends Error {
 const MENSAJES: Record<CodigoErrorArchivado, string> = {
   paciente_inexistente: "El paciente no existe.",
   estado_no_archivable: "Solo se puede archivar a un paciente activo o inactivo.",
-  sesion_en_curso: "El paciente tiene una sesión en curso en una Quest. Finalice o cancele la sesión en curso antes de archivarlo.",
+  estado_no_desactivable: "Solo se puede desactivar a un paciente activo.",
+  sesion_en_curso: "El paciente tiene una sesión en curso en una Quest. Finalice o cancele la sesión en curso antes de archivarlo o desactivarlo.",
   limite_dispositivos: "Hay demasiados dispositivos vinculados para archivar con seguridad en una sola operación. Revoque los que no use e inténtelo de nuevo.",
   uid_invalido: "No se pudo identificar al clínico que archiva.",
   permiso_denegado: "El servidor rechazó el archivado: sin permiso.",
   conflicto: "El paciente cambió mientras se archivaba (o no se pudo verificar). No se ha modificado nada: reintenta.",
   red: "Sin conexión con el servidor. Comprueba si el paciente quedó archivado antes de reintentar.",
-  desconocido: "Error inesperado al archivar al paciente.",
+  desconocido: "Error inesperado al cambiar el estado del paciente.",
 };
 
 function err(codigo: CodigoErrorArchivado, causa?: unknown, resultadoDesconocido = false): ErrorArchivado {
@@ -104,6 +106,13 @@ export interface ResultadoArchivado {
   /** true si ya estaba archivado: no se escribió nada (fecha y autor originales intactos). */
   yaArchivado: boolean;
   /** Pendientes canceladas en esta operación, como "deviceUid/sessionId" (vacío si ninguna o ya archivado). */
+  sesionesCanceladas: string[];
+}
+
+export interface ResultadoDesactivacion {
+  /** true si ya estaba inactivo: no se escribió nada. */
+  yaInactivo: boolean;
+  /** Pendientes canceladas en esta operación, como "deviceUid/sessionId". */
   sesionesCanceladas: string[];
 }
 
@@ -162,8 +171,44 @@ async function dispositivosPropios(db: Firestore, uid: string): Promise<string[]
   return snap.docs.map((d) => d.id);
 }
 
+/**
+ * Fase 5: plan de una transición de estado que CANCELA las pendientes propias del paciente en la misma transacción.
+ * Archivar y desactivar comparten TODO el núcleo (fallo cerrado, conflicto de pid, sin reloj, running bloquea, todo o nada);
+ * solo cambian los estados de origen/destino y los campos que se escriben en el paciente.
+ */
+interface PlanTransicion {
+  yaEn: "archivado" | "inactivo";                       // estado destino: si ya está, es idempotente
+  origenes: readonly string[];                          // estados desde los que se puede transicionar
+  codigoEstadoInvalido: CodigoErrorArchivado;
+  campos: (uid: string) => { [campo: string]: string | FieldValue }; // update del documento del paciente
+}
+
+const PLAN_ARCHIVAR: PlanTransicion = {
+  yaEn: "archivado", origenes: ["activo", "inactivo"], codigoEstadoInvalido: "estado_no_archivable",
+  campos: (uid) => ({ status: "archivado", archivadoEn: serverTimestamp(), archivadoPor: uid }),
+};
+const PLAN_DESACTIVAR: PlanTransicion = {
+  yaEn: "inactivo", origenes: ["activo"], codigoEstadoInvalido: "estado_no_desactivable",
+  campos: () => ({ status: "inactivo", updatedAt: serverTimestamp() }),
+};
+
 /** Archiva (borrado lógico) a un paciente activo o inactivo y cancela sus pendientes propias. Ver cabecera del módulo. */
 export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoArchivado> {
+  const r = await transicionarCancelando(o, PLAN_ARCHIVAR);
+  return { yaArchivado: r.yaEnDestino, sesionesCanceladas: r.sesionesCanceladas };
+}
+
+/**
+ * Fase 5 (D-1): activo -> inactivo, atómico. Cancela TODAS las pendientes propias del paciente; si tiene una sesión
+ * running / cancel_requested NO cambia nada (sesion_en_curso) y los resultados se preservan. Idempotente si ya está inactivo.
+ * Un inactivo ya no recibe sesiones nuevas (reglas.next: publicación solo para 'activo').
+ */
+export async function desactivarPaciente(o: OpcionesArchivar): Promise<ResultadoDesactivacion> {
+  const r = await transicionarCancelando(o, PLAN_DESACTIVAR);
+  return { yaInactivo: r.yaEnDestino, sesionesCanceladas: r.sesionesCanceladas };
+}
+
+async function transicionarCancelando(o: OpcionesArchivar, plan: PlanTransicion): Promise<{ yaEnDestino: boolean; sesionesCanceladas: string[] }> {
   if (typeof o.pacienteId !== "string" || o.pacienteId.length === 0 || o.pacienteId.includes("/")) {
     throw err("paciente_inexistente");
   }
@@ -179,7 +224,7 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
     const pidPrevio = dPrevio && typeof dPrevio.pid === "string" ? dPrevio.pid : "";
     let dispositivos: string[] = [];
     let dispositivosCargados = false;
-    if (pidPrevio.length > 0 && dPrevio?.status !== "archivado") {
+    if (pidPrevio.length > 0 && dPrevio?.status !== plan.yaEn) {
       dispositivos = await listar(o.db, o.uid); // si falla, el archivado falla
       dispositivosCargados = true;
       if (dispositivos.length > MAX_DISPOSITIVOS_POR_ARCHIVADO) throw err("limite_dispositivos");
@@ -190,8 +235,8 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
         if (!snap.exists()) throw err("paciente_inexistente");
         const datos = snap.data() as { status?: unknown; pid?: unknown };
         const estado = datos.status;
-        if (estado === "archivado") return { yaArchivado: true, sesionesCanceladas: [] };
-        if (estado !== "activo" && estado !== "inactivo") throw err("estado_no_archivable");
+        if (estado === plan.yaEn) return { yaEnDestino: true, sesionesCanceladas: [] };
+        if (typeof estado !== "string" || !plan.origenes.includes(estado)) throw err(plan.codigoEstadoInvalido);
         // 1) TODAS las lecturas antes de escribir.
         const pid = typeof datos.pid === "string" ? datos.pid : "";
         const aCancelar: { ref: DocumentReference; clave: string }[] = [];
@@ -215,25 +260,25 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
         }
         // 2) Escrituras: cancelaciones + archivado, confirmadas juntas o ninguna.
         for (const c of aCancelar) tx.update(c.ref, camposCancelacionPendiente(o.uid));
-        tx.update(refPac, { status: "archivado", archivadoEn: serverTimestamp(), archivadoPor: o.uid });
-        return { yaArchivado: false, sesionesCanceladas: aCancelar.map((c) => c.clave) };
+        tx.update(refPac, plan.campos(o.uid));
+        return { yaEnDestino: false, sesionesCanceladas: aCancelar.map((c) => c.clave) };
       }, { maxAttempts: 5 }),
       o.tiempoMaxMs ?? 20000,
     );
   } catch (e) {
     const clasificado = clasificarErrorArchivado(e);
-    if (clasificado.codigo === "permiso_denegado" && (await yaEstaArchivado(o.db, o.pacienteId))) {
-      return { yaArchivado: true, sesionesCanceladas: [] };
+    if (clasificado.codigo === "permiso_denegado" && (await yaEstaEn(o.db, o.pacienteId, plan.yaEn))) {
+      return { yaEnDestino: true, sesionesCanceladas: [] };
     }
     throw clasificado;
   }
 }
 
-/** Relectura tras un permission-denied. Cualquier fallo de lectura (p. ej. sin rol) cuenta como "no archivado". */
-async function yaEstaArchivado(db: Firestore, pacienteId: string): Promise<boolean> {
+/** Relectura tras un permission-denied. Cualquier fallo de lectura (p. ej. sin rol) cuenta como "no está en el destino". */
+async function yaEstaEn(db: Firestore, pacienteId: string, estado: string): Promise<boolean> {
   try {
     const snap = await conTope(getDocFromServer(doc(db, "pacientes", pacienteId)), 10000);
-    return snap.exists() && (snap.data() as { status?: unknown }).status === "archivado";
+    return snap.exists() && (snap.data() as { status?: unknown }).status === estado;
   } catch {
     return false;
   }

@@ -21,7 +21,7 @@ import { generatePatientReport } from "./pdfReport";
 import type { Patient, SessionRecord, SessionConfig, Screen } from "./types";
 import {
   subscribePatients, subscribeSessions,
-  addPatient, updatePatient, archivePatient,
+  addPatient, updatePatient, archivePatient, deactivatePatient, reactivatePatient,
   updateSession, publishActiveSession,
   createDeviceLink, subscribeDeviceLink, sendSessionToDevice, db,
 } from "./db";
@@ -546,14 +546,13 @@ function ConfirmDialog({ message, onConfirm, onCancel, title = "¿Confirmar elim
 function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
   initial?: Partial<Patient>;
   usedColorIdxs: number[];
-  onSave: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
+  onSave: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [age, setAge] = useState(String(initial?.age ?? ""));
   const [affectedSide, setAffectedSide] = useState(initial?.affectedSide ?? "Izquierdo");
   const [diagnosis, setDiagnosis] = useState(initial?.diagnosis ?? DIAGNOSES[0]);
-  const [status, setStatus] = useState<"activo" | "inactivo">(initial?.status === "inactivo" ? "inactivo" : "activo");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -576,7 +575,7 @@ function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
     const e = validate();
     if (Object.keys(e).length) { setErrors(e); return; }
     const initials = getInitials(name);
-    onSave({ name: name.trim(), initials, age: parseInt(age), affectedSide, diagnosis, status, colorIdx: initial?.colorIdx ?? nextColor, notes });
+    onSave({ name: name.trim(), initials, age: parseInt(age), affectedSide, diagnosis, colorIdx: initial?.colorIdx ?? nextColor, notes });
     onClose();
   }
 
@@ -595,10 +594,10 @@ function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
         </div>
         <div>
           <label className="text-xs font-semibold text-slate-500 mb-1 block">Estado</label>
-          <select value={status} onChange={e => setStatus(e.target.value as "activo" | "inactivo")} className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 bg-white cursor-pointer transition-all">
-            <option value="activo">Activo</option>
-            <option value="inactivo">Inactivo</option>
-          </select>
+          {/* Fase 5: el estado NO se edita aquí. Desactivar cancela sesiones pendientes y se hace desde la lista (botones de la tarjeta). */}
+          <div className="w-full px-3 py-2.5 rounded-xl border border-slate-100 bg-slate-50 text-sm text-slate-500" title="Se cambia con Desactivar / Reactivar en la lista de pacientes">
+            {initial?.status === "inactivo" ? "Inactivo" : "Activo"}
+          </div>
         </div>
       </div>
       <div>
@@ -891,13 +890,15 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
 
 // ─── SCREEN: PATIENTS (CRUD) ──────────────────────────────────────────────────
 
-function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, onEdit, onArchive, onViewProfile, initialEditTarget, onEditComplete }: {
+function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, onEdit, onArchive, onDeactivate, onReactivate, onViewProfile, initialEditTarget, onEditComplete }: {
   patients: Patient[];            // SOLO no archivados (listado activo)
   archivedPatients: Patient[];    // archivados: solo lectura (historial conservado)
   onSelectPatient: (p: Patient) => void;
-  onAdd: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
-  onEdit: (id: string, p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
+  onAdd: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) => void;
+  onEdit: (id: string, p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) => void;
   onArchive: (id: string) => void;
+  onDeactivate: (id: string) => void;
+  onReactivate: (id: string) => void;
   onViewProfile: (p: Patient) => void;
   initialEditTarget?: Patient | null;
   onEditComplete?: () => void;
@@ -906,6 +907,7 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
   const [showAdd, setShowAdd] = useState(false);
   const [editTarget, setEditTarget] = useState<Patient | null>(initialEditTarget || null);
   const [archiveTarget, setArchiveTarget] = useState<Patient | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<Patient | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [filterStatus, setFilterStatus] = useState<"all" | "activo" | "inactivo">("all");
 
@@ -970,6 +972,9 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
               </div>
               <div className="flex gap-1">
                 <button onClick={sinPropagar(() => setEditTarget(p))} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
+                {p.status === "inactivo"
+                  ? <button onClick={sinPropagar(() => onReactivate(p.id))} title="Reactivar paciente" className="w-7 h-7 rounded-lg hover:bg-emerald-50 text-slate-400 hover:text-emerald-600 flex items-center justify-center cursor-pointer transition-colors"><RotateCcw size={13} /></button>
+                  : <button onClick={sinPropagar(() => setDeactivateTarget(p))} title="Desactivar paciente" className="w-7 h-7 rounded-lg hover:bg-amber-50 text-slate-400 hover:text-amber-600 flex items-center justify-center cursor-pointer transition-colors"><Lock size={13} /></button>}
                 <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={pacienteArchivado(p)} title={pacienteArchivado(p) ? "El paciente ya está archivado" : "Archivar paciente"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
               </div>
             </div>
@@ -1029,6 +1034,16 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
             </div>
           )}
         </div>
+      )}
+      {deactivateTarget && (
+        <ConfirmDialog
+          icon="archive"
+          title="¿Desactivar paciente?"
+          confirmLabel="Desactivar"
+          message={`¿Desactivar a ${deactivateTarget.name}? No podrá recibir sesiones nuevas y sus sesiones pendientes de iniciar en tus Quest se cancelarán. Su historial se conserva y puedes reactivarlo cuando quieras. Si tiene una sesión en curso, no se desactivará.`}
+          onConfirm={() => { onDeactivate(deactivateTarget.id); setDeactivateTarget(null); }}
+          onCancel={() => setDeactivateTarget(null)}
+        />
       )}
       {archiveTarget && (
         <ConfirmDialog
@@ -2820,6 +2835,8 @@ export default function App({ user }: { user: FirebaseUser }) {
   // ni al elegir paciente para una sesión nueva.
   const activePatients = useMemo(() => patients.filter(p => !pacienteArchivado(p)), [patients]);
   const archivedPatients = useMemo(() => patients.filter(p => pacienteArchivado(p)), [patients]);
+  // Fase 5 (D-1): solo los pacientes ACTIVOS pueden recibir sesiones nuevas.
+  const sessionablePatients = useMemo(() => activePatients.filter(p => p.status === "activo"), [activePatients]);
   // Las sesiones nuevas de la Quest llevan patientId = pid; se reescriben (en memoria, sin migrar nada) al id del
   // paciente. Un pid ambiguo NO se asigna a nadie (se marca identidadAmbigua). Las sesiones antiguas quedan intactas.
   const sessions = useMemo(
@@ -2856,14 +2873,14 @@ export default function App({ user }: { user: FirebaseUser }) {
 
   // ── PATIENT CRUD ──────────────────────────────────────────────────────────
 
-  async function handleAddPatient(data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) {
+  async function handleAddPatient(data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) {
     try {
-      await addPatient({ ...data, sessions: 0, lastSession: "Sin sesiones", progress: 0 });
+      await addPatient({ ...data, status: "activo", sessions: 0, lastSession: "Sin sesiones", progress: 0 });
       showToast("Paciente añadido correctamente");
     } catch { showToast("Error al añadir el paciente", "error"); }
   }
 
-  async function handleEditPatient(id: string, data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) {
+  async function handleEditPatient(id: string, data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) {
     try {
       await updatePatient(id, data);
       showToast("Paciente actualizado");
@@ -2885,6 +2902,26 @@ export default function App({ user }: { user: FirebaseUser }) {
     return ok ?? false; // undefined = petición duplicada ignorada (ya hay una en curso para este paciente)
   }
 
+  // Fase 5: activo -> inactivo atómico (cancela pendientes propias; bloquea si hay sesión en curso).
+  async function handleDeactivatePatient(id: string) {
+    await guardaArchivado.intentar(`desactivar-${id}`, async () => {
+      try {
+        const r = await deactivatePatient(id);
+        const n = r.sesionesCanceladas.length;
+        showToast(r.yaInactivo ? "El paciente ya estaba inactivo" : n > 0 ? `Paciente desactivado; ${n} sesión(es) pendiente(s) cancelada(s)` : "Paciente desactivado");
+      } catch (e) {
+        showToast(e instanceof Error && e.message ? e.message : "Error al desactivar el paciente", "error");
+      }
+    });
+  }
+
+  async function handleReactivatePatient(id: string) {
+    await guardaArchivado.intentar(`reactivar-${id}`, async () => {
+      try { await reactivatePatient(id); showToast("Paciente reactivado"); }
+      catch { showToast("Error al reactivar el paciente", "error"); }
+    });
+  }
+
   async function handleUpdateSessionNotes(sessionId: string, notes: string) {
     try {
       await updateSession(sessionId, { notes });
@@ -2896,6 +2933,7 @@ export default function App({ user }: { user: FirebaseUser }) {
 
   function handleSelectPatient(p: Patient) {
     if (pacienteArchivado(p)) { showToast("El paciente está archivado: no puede recibir sesiones nuevas", "error"); return; }
+    if (p.status !== "activo") { showToast("El paciente está inactivo: reactívalo para asignarle sesiones nuevas", "error"); return; }
     setPendingPatient(p);
     setScreen("new-session");
   }
@@ -2970,13 +3008,14 @@ export default function App({ user }: { user: FirebaseUser }) {
         {screen === "patients" && (
           <PatientsScreen patients={activePatients} archivedPatients={archivedPatients} onSelectPatient={handleSelectPatient}
             onAdd={handleAddPatient} onEdit={handleEditPatient} onArchive={handleArchivePatient}
+            onDeactivate={handleDeactivatePatient} onReactivate={handleReactivatePatient}
             onViewProfile={handleViewProfile} 
             initialEditTarget={editFromProfile ? profilePatient : null}
             onEditComplete={() => { setEditFromProfile(false); setProfilePatient(null); }} />
         )}
         {screen === "new-session" && (
           <NewSessionScreen key={`${pendingPatient?.id ?? "fresh"}-${pendingGame}`}
-            patients={activePatients} sessions={sessions} initialPatient={pendingPatient}
+            patients={sessionablePatients} sessions={sessions} initialPatient={pendingPatient}
             initialGame={pendingGame} onLaunch={handleLaunch} />
         )}
         {screen === "minigames" && <MinigamesScreen onStartSession={handleStartFromMinigames} onViewSpec={handleViewGameSpec} />}
