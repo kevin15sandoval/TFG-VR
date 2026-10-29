@@ -22,6 +22,8 @@
 // patientIdentity.ts); TODA sesión PENDIENTE (aún no iniciada) del paciente en una Quest PROPIA se cancela en la MISMA
 // transacción que el archivado (todo o nada), con las mismas escrituras que devices.ts cancelarSesion
 // (status 'cancelled', motivo 'cancelada_por_web', cierrePor, finalizadaEn): ver camposCancelacionPendiente().
+//  - LECTURAS AL SERVIDOR (getDocFromServer / getDocsFromServer, como devices.ts): nunca decisiones con datos de caché,
+//    que podrían dar una lista de dispositivos vacía sin error.
 //  - FALLA CERRADO: si no se puede leer el paciente o listar los dispositivos propios, el archivado FALLA sin modificar
 //    nada (nunca se sigue con una lista vacía). La lectura previa guarda el pid y si los dispositivos se cargaron; si
 //    dentro de la transacción el paciente tiene pid y los dispositivos no se cargaron o el pid difiere del previo
@@ -43,7 +45,7 @@
 //    (pending -> running) entre la lectura y el commit hace fallar la cancelación (las reglas exigen status == pending),
 //    y la transacción se reintenta y acaba en sesion_en_curso; no se ha demostrado contención real (el emulador serializa).
 import {
-  collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, where,
+  collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, where,
   type Firestore, type DocumentReference,
 } from "firebase/firestore";
 
@@ -140,8 +142,8 @@ export interface OpcionesArchivar {
   ejecutarTransaccion?: typeof runTransaction;
   /** Tope de tiempo (ms). Sin red, runTransaction tarda ~5 min en rendirse. Por defecto 20000. */
   tiempoMaxMs?: number;
-  /** Inyectables en pruebas (fallos de lectura). Por defecto getDoc / consulta de dispositivos propios del SDK web. */
-  leerDoc?: typeof getDoc;
+  /** Inyectables en pruebas (fallos de lectura). Por defecto getDocFromServer / consulta de dispositivos propios del SDK web. */
+  leerDoc?: typeof getDocFromServer;
   listarDispositivos?: (db: Firestore, uid: string) => Promise<string[]>;
 }
 
@@ -156,7 +158,7 @@ const RE_SID = /^[A-Za-z0-9_-]{22}$/;
 
 /** Dispositivos propios (ownerUid == uid): única forma de list que permiten las reglas. Fuera de la transacción. */
 async function dispositivosPropios(db: Firestore, uid: string): Promise<string[]> {
-  const snap = await conTope(getDocs(query(collection(db, "dispositivos"), where("ownerUid", "==", uid))), 10000);
+  const snap = await conTope(getDocsFromServer(query(collection(db, "dispositivos"), where("ownerUid", "==", uid))), 10000);
   return snap.docs.map((d) => d.id);
 }
 
@@ -167,7 +169,7 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
   }
   if (typeof o.uid !== "string" || o.uid.length === 0) throw err("uid_invalido");
   const run = o.ejecutarTransaccion ?? runTransaction;
-  const leer = o.leerDoc ?? getDoc;
+  const leer = o.leerDoc ?? getDocFromServer;
   const listar = o.listarDispositivos ?? dispositivosPropios;
   try {
     const refPac = doc(o.db, "pacientes", o.pacienteId);
@@ -194,7 +196,7 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
         const pid = typeof datos.pid === "string" ? datos.pid : "";
         const aCancelar: { ref: DocumentReference; clave: string }[] = [];
         // Fallo cerrado: con pid hace falta haber cargado los dispositivos para ESE mismo pid; si no, se reintenta.
-        if (pid && (!dispositivosCargados || pid !== pidPrevio)) throw err("conflicto");
+        if (pid !== pidPrevio || (pid && !dispositivosCargados)) throw err("conflicto");
         if (pid && dispositivos.length > 0) {
           for (const dev of dispositivos) {
             const cur = await tx.get(doc(o.db, "dispositivos", dev, "sesion_activa", "current"));
@@ -230,7 +232,7 @@ export async function archivarPaciente(o: OpcionesArchivar): Promise<ResultadoAr
 /** Relectura tras un permission-denied. Cualquier fallo de lectura (p. ej. sin rol) cuenta como "no archivado". */
 async function yaEstaArchivado(db: Firestore, pacienteId: string): Promise<boolean> {
   try {
-    const snap = await conTope(getDoc(doc(db, "pacientes", pacienteId)), 10000);
+    const snap = await conTope(getDocFromServer(doc(db, "pacientes", pacienteId)), 10000);
     return snap.exists() && (snap.data() as { status?: unknown }).status === "archivado";
   } catch {
     return false;
