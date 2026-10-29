@@ -29,6 +29,19 @@ const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
 
 const apps = [];
 let adminApp, aAuth, aDb, n = 0;
+// Fase 5: las reglas exigen pid -> pacientesPorPid -> paciente ACTIVO con ese pid y alias. Siembra (Admin SDK, sin reglas)
+// ese estado coherente para la sesión que se va a publicar. Solo si pid y alias son VÁLIDOS: así las pruebas de formato
+// inválido siguen probando el formato y no la ausencia de paciente. Idempotente (no pisa un paciente ya sembrado).
+async function sembrarPacientePublicable(sesion) {
+  const pid = sesion?.patientId, alias = sesion?.patientAlias;
+  if (typeof pid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(pid) || typeof alias !== 'string' || !/^P-[0-9]{3,6}$/.test(alias)) return;
+  const idx = aDb.doc(`pacientesPorPid/${pid}`);
+  if ((await idx.get()).exists) return;
+  await aDb.doc(`pacientes/pub-${pid}`).set({ name: 'Sintetico', status: 'activo', pid, alias, aliasNum: Number(alias.slice(2)) });
+  await idx.set({ pacienteId: `pub-${pid}`, creadoEn: new Date() });
+}
+const publ = async (svc, dev, sesion, ...resto) => { await sembrarPacientePublicable(sesion); return svc.publicarSesionEnDispositivo(dev, sesion, ...resto); };
+
 
 function cliente() {
   const app = initializeApp({ apiKey: 'demo-api-key', authDomain: 'localhost', projectId: PROJECT_ID, appId: 'demo-app-id' }, `ident-${n++}`);
@@ -57,7 +70,7 @@ const sembrarPacientes = async (ids) => { for (const id of ids) await aDb.doc(`p
 const verPaciente = async (id) => (await aDb.doc(`pacientes/${id}`).get()).data();
 const verContador = async () => { const s = await aDb.doc('config/aliasPacientes').get(); return s.exists ? s.data() : null; };
 async function limpiarDatos() {
-  for (const col of ['pacientes', 'config', 'sesiones']) {
+  for (const col of ['pacientes', 'config', 'sesiones', 'pacientesPorPid']) {
     for (const d of await aDb.collection(col).listDocuments()) await d.delete();
   }
 }
@@ -337,8 +350,10 @@ describe('PR5c-3a identidad de paciente contra rules.next', () => {
     const db = FB.db;
     const intento = (id, num, ctr) => runTransaction(db, async (tx) => {
       await tx.get(doc(db, `pacientes/${id}`));
+      const pid = I.generarPid();
       tx.set(doc(db, 'config/aliasPacientes'), { ultimo: ctr, ultimoPacienteId: id, actualizadoEn: serverTimestamp() });
-      tx.update(doc(db, `pacientes/${id}`), { alias: num === 0 ? 'P-000' : I.aliasDeNumero(num), aliasNum: num, pid: I.generarPid(), updatedAt: serverTimestamp() });
+      tx.set(doc(db, `pacientesPorPid/${pid}`), { pacienteId: id, creadoEn: serverTimestamp() }); // Fase 5: índice en el mismo commit
+      tx.update(doc(db, `pacientes/${id}`), { alias: num === 0 ? 'P-000' : I.aliasDeNumero(num), aliasNum: num, pid, updatedAt: serverTimestamp() });
     });
     for (const [id, num, ctr] of [['b2', 3, 3], ['b2', 1, 1], ['b2', 2, 3], ['b2', 3, 2], ['b2', 0, 0]]) {
       await assert.rejects(intento(id, num, ctr), (e) => e.code === 'permission-denied', `${id} ${num} ${ctr}`);
@@ -348,6 +363,42 @@ describe('PR5c-3a identidad de paciente contra rules.next', () => {
   });
 
   // ------------------------------------------------------------------ inmutabilidad y reutilización
+  // ------------------------------------------------------------------ Fase 5: índice pacientesPorPid
+  it('Fase 5: asegurarIdentidadPaciente crea paciente + contador + índice en la MISMA transacción; el índice apunta al paciente', async () => {
+    await sembrarPacientes(['x1']);
+    const r = await asegurar(FA, 'x1');
+    const idx = await aDb.doc(`pacientesPorPid/${r.pid}`).get();
+    assert.equal(idx.exists, true);
+    assert.deepEqual(Object.keys(idx.data()).sort(), ['creadoEn', 'pacienteId']);
+    assert.equal(idx.data().pacienteId, 'x1');
+    assert.equal((await verPaciente('x1')).pid, r.pid);
+  });
+  it('Fase 5: es idempotente: repetir NO crea otro índice ni cambia el existente', async () => {
+    await sembrarPacientes(['x2']);
+    const r1 = await asegurar(FA, 'x2'); const t1 = (await aDb.doc(`pacientesPorPid/${r1.pid}`).get()).data().creadoEn.toMillis();
+    const r2 = await asegurar(FB, 'x2');
+    assert.equal(r2.pid, r1.pid);
+    assert.equal((await aDb.doc(`pacientesPorPid/${r1.pid}`).get()).data().creadoEn.toMillis(), t1);
+    assert.equal((await aDb.collection('pacientesPorPid').get()).size, 1);
+  });
+  it('Fase 5: un pid ya en uso por otro paciente NO se asigna (pid_invalido) y no se escribe nada', async () => {
+    await sembrarPacientes(['x3', 'x4']);
+    const r3 = await asegurar(FA, 'x3');
+    const antes = await verContador();
+    await assert.rejects(asegurar(FA, 'x4', { generarPid: () => r3.pid }), (e) => e.codigo === 'pid_invalido');
+    assert.equal((await verPaciente('x4')).pid, undefined);
+    assert.deepEqual(await verContador(), antes);
+    assert.equal((await aDb.doc(`pacientesPorPid/${r3.pid}`).get()).data().pacienteId, 'x3');
+  });
+  it('Fase 5: dos clínicos asignando a la vez a pacientes distintos: un índice por paciente, sin pids repetidos', async () => {
+    await sembrarPacientes(['y1', 'y2', 'y3', 'y4']);
+    const rs = await Promise.all([asegurar(FA, 'y1'), asegurar(FB, 'y2'), asegurar(FA, 'y3'), asegurar(FB, 'y4')]);
+    assert.equal(new Set(rs.map((r) => r.pid)).size, 4);
+    const snap = await aDb.collection('pacientesPorPid').get();
+    assert.equal(snap.size, 4);
+    for (const d of snap.docs) assert.equal((await verPaciente(d.data().pacienteId)).pid, d.id, 'correspondencia índice <-> paciente');
+  });
+
   it('inmutabilidad con SDK real: pid/alias/aliasNum no se pueden cambiar ni reasignar', async () => {
     await sembrarPacientes(['i1', 'i2']);
     const r = await asegurar(FA, 'i1');
@@ -412,7 +463,7 @@ describe('PR5c-3a identidad de paciente contra rules.next', () => {
     await svc.confirmarVinculo(codigo, 'Quest sintética');
     const paraQuest = I.identificadorParaQuest({ id, name: 'NOMBRE-SINTETICO-PRIVADO', ...ident });
     // El fisio solo entrega a la web lo que sale de identificadorParaQuest: pid + alias (+ configuración)
-    const pub = await svc.publicarSesionEnDispositivo(user.uid, {
+    const pub = await publ(svc, user.uid, {
       ...paraQuest, gameId: 'gems', duration: 300,
       difficulty: 'Fácil', therapySide: 'Derecho', sessionType: 'Rehabilitación',
     });
@@ -428,7 +479,7 @@ describe('PR5c-3a identidad de paciente contra rules.next', () => {
     for (const prohibido of ['NOMBRE', 'PRIVADO', 'nota-privada', id, 'AbCdEf']) assert.ok(!txt.includes(prohibido), prohibido);
     // y el cliente rechaza el id de Firestore o el nombre como patientId
     for (const malo of [id, 'NOMBRE-SINTETICO-PRIVADO']) {
-      await assert.rejects(svc.publicarSesionEnDispositivo(user.uid, { ...paraQuest, patientId: malo, gameId: 'gems', duration: 300, difficulty: 'Fácil', therapySide: 'Derecho', sessionType: 'Rehabilitación' }), (e) => e.codigo === 'sesion_invalida');
+      await assert.rejects(publ(svc, user.uid, { ...paraQuest, patientId: malo, gameId: 'gems', duration: 300, difficulty: 'Fácil', therapySide: 'Derecho', sessionType: 'Rehabilitación' }), (e) => e.codigo === 'sesion_invalida');
     }
   });
 });
