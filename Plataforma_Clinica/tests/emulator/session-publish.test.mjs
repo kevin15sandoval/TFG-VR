@@ -35,6 +35,19 @@ const { generarPid } = await import(pathToFileURL(join(root, 'app', 'patientIden
 
 const apps = [];
 let adminApp, aAuth, aDb, n = 0;
+// Fase 5: las reglas exigen pid -> pacientesPorPid -> paciente ACTIVO con ese pid y alias. Siembra (Admin SDK, sin reglas)
+// ese estado coherente para la sesión que se va a publicar. Solo si pid y alias son VÁLIDOS: así las pruebas de formato
+// inválido siguen probando el formato y no la ausencia de paciente. Idempotente (no pisa un paciente ya sembrado).
+async function sembrarPacientePublicable(sesion) {
+  const pid = sesion?.patientId, alias = sesion?.patientAlias;
+  if (typeof pid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(pid) || typeof alias !== 'string' || !/^P-[0-9]{3,6}$/.test(alias)) return;
+  const idx = aDb.doc(`pacientesPorPid/${pid}`);
+  if ((await idx.get()).exists) return;
+  await aDb.doc(`pacientes/pub-${pid}`).set({ name: 'Sintetico', status: 'activo', pid, alias, aliasNum: Number(alias.slice(2)) });
+  await idx.set({ pacienteId: `pub-${pid}`, creadoEn: new Date() });
+}
+const publ = async (svc, dev, sesion, ...resto) => { await sembrarPacientePublicable(sesion); return svc.publicarSesionEnDispositivo(dev, sesion, ...resto); };
+
 
 function cliente() {
   const app = initializeApp({ apiKey: 'demo-api-key', authDomain: 'localhost', projectId: PROJECT_ID, appId: 'demo-app-id' }, `pub-${n++}`);
@@ -171,7 +184,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       const q = await questVinculada(A);
       const vieja = sidNuevo();
       await plantar(q, 'pub-fisio-a', vieja);
-      const pub = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const pub = await publ(A.svc, q.uid, sesionOk());
       assert.equal(pub.vencidaAnterior, vieja);
       const v = await verReg(q.uid, vieja);
       assert.equal(v.status, 'vencida'); assert.equal(v.motivo, 'vencida'); assert.ok(v.finalizadaEn instanceof AdminTs);
@@ -180,19 +193,19 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       assert.equal(await nRegistros(q.uid), 2);
       assert.equal(D.estadoVista(await A.svc.leerRegistro(q.uid, vieja), Date.now()), 'vencida');
       // pendiente viva: no se pisa
-      assert.equal(await codigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk())), 'sesion_pendiente_viva');
+      assert.equal(await codigo(publ(A.svc, q.uid, sesionOk())), 'sesion_pendiente_viva');
       assert.equal(await nRegistros(q.uid), 2);
       // pendiente que venció hace 1 s: dentro de la holgura del reloj, el cliente no arriesga: sigue «viva»
       const q2 = await questVinculada(A);
       await plantar(q2, 'pub-fisio-a', sidNuevo(), { venceEn: T(-1000) });
-      assert.equal(await codigo(A.svc.publicarSesionEnDispositivo(q2.uid, sesionOk())), 'sesion_pendiente_viva');
+      assert.equal(await codigo(publ(A.svc, q2.uid, sesionOk())), 'sesion_pendiente_viva');
     });
     it('las terminales (completed, interrupted, cancelled, vencida) se sustituyen sin tocarlas; running/cancel_requested no', async () => {
       for (const [status, extra] of [['completed', {}], ['interrupted', { motivo: 'abandono' }], ['cancelled', { motivo: 'cancelada_por_web' }], ['vencida', { motivo: 'vencida' }]]) {
         const q = await questVinculada(A);
         const prev = sidNuevo();
         const antes = await plantar(q, 'pub-fisio-a', prev, { status, ...extra });
-        const pub = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+        const pub = await publ(A.svc, q.uid, sesionOk());
         assert.equal(pub.vencidaAnterior, null, status);
         assert.deepEqual(await verReg(q.uid, prev), antes, `${status}: registro anterior intacto`);
         assert.equal((await verCur(q.uid)).sessionId, pub.sessionId);
@@ -201,7 +214,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
         const q = await questVinculada(A);
         const prev = sidNuevo();
         await plantar(q, 'pub-fisio-a', prev, { status, iniciadaEn: T(-10 * MIN), ...(status === 'cancel_requested' ? { cancelSolicitadaEn: T(-1000), cancelSolicitadaPor: 'pub-fisio-a' } : {}) });
-        assert.equal(await codigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk())), 'sesion_en_curso', status);
+        assert.equal(await codigo(publ(A.svc, q.uid, sesionOk())), 'sesion_en_curso', status);
         assert.equal((await verCur(q.uid)).sessionId, prev, 'el buzón no cambió');
         assert.equal(await nRegistros(q.uid), 1);
       }
@@ -209,7 +222,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
     it('buzón que apunta a un registro inexistente: sesion_inexistente (la web no inventa ni borra)', async () => {
       const q = await questVinculada(A);
       await aDb.doc(curPath(q.uid)).set({ sessionId: sidNuevo(), publicadaEn: T(-1000), venceEn: T(MIN) });
-      assert.equal(await codigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk())), 'sesion_inexistente');
+      assert.equal(await codigo(publ(A.svc, q.uid, sesionOk())), 'sesion_inexistente');
     });
     it('marcarVencida: solo pending caducada; la Quest no puede escribir vencida', async () => {
       const q = await questVinculada(A);
@@ -221,7 +234,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       assert.deepEqual([v.status, v.motivo], ['vencida', 'vencida']);
       assert.equal(await codigo(A.svc.marcarVencida(q.uid, sid)), 'sesion_no_cancelable', 'set-once');
       const q2 = await questVinculada(A);
-      const viva = await A.svc.publicarSesionEnDispositivo(q2.uid, sesionOk());
+      const viva = await publ(A.svc, q2.uid, sesionOk());
       assert.equal(await codigo(A.svc.marcarVencida(q2.uid, viva.sessionId)), 'sesion_pendiente_viva');
       assert.equal((await verReg(q2.uid, viva.sessionId)).status, 'pending');
       // reloj del navegador adelantado: el cliente la cree vencida, el servidor no: se relee y se explica sin escribir
@@ -235,13 +248,13 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
   describe('cancelación y cierre forzado', () => {
     it('cancelar y solicitar: transiciones exactas y estados no válidos', async () => {
       const q = await questVinculada(A);
-      const p1 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const p1 = await publ(A.svc, q.uid, sesionOk());
       assert.equal(await codigo(A.svc.solicitarCancelacion(q.uid, p1.sessionId)), 'sesion_no_cancelable', 'solicitar exige running');
       assert.equal(await codigo(A.svc.forzarCierre(q.uid, p1.sessionId, 'motivo suficiente')), 'sesion_no_cancelable', 'forzar no aplica a pending');
       await A.svc.cancelarSesion(q.uid, p1.sessionId);
       assert.equal(await codigo(A.svc.cancelarSesion(q.uid, p1.sessionId)), 'sesion_no_cancelable');
       assert.equal(await codigo(A.svc.cancelarSesion(q.uid, sidNuevo())), 'sesion_inexistente');
-      const p2 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const p2 = await publ(A.svc, q.uid, sesionOk());
       await iniciaQuest(q, p2.sessionId);
       await A.svc.solicitarCancelacion(q.uid, p2.sessionId);
       assert.equal(await codigo(A.svc.solicitarCancelacion(q.uid, p2.sessionId)), 'sesion_no_cancelable', 'una sola vez');
@@ -258,7 +271,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       const pid = generarPid();
       const sid = sidNuevo();
       // running real, recién iniciada: dentro de plazo -> cliente y reglas lo impiden
-      const real = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ duration: 60 }));
+      const real = await publ(A.svc, q.uid, sesionOk({ duration: 60 }));
       await iniciaQuest(q, real.sessionId);
       assert.equal(await codigo(A.svc.forzarCierre(q.uid, real.sessionId, 'motivo suficiente')), 'plazo_no_cumplido');
       await assertDenegado(updateDoc(doc(A.db, regPath(q.uid, real.sessionId)), {
@@ -320,8 +333,8 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       for (let i = 0; i < 6; i++) {
         const q = await questVinculada(A);
         const [r1, r2] = await Promise.allSettled([
-          A.svc.publicarSesionEnDispositivo(q.uid, sesionOk()),
-          A2.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ gameId: 'luggage_handler' })),
+          publ(A.svc, q.uid, sesionOk()),
+          publ(A2.svc, q.uid, sesionOk({ gameId: 'luggage_handler' })),
         ]);
         const ok = [r1, r2].filter((r) => r.status === 'fulfilled');
         const ko = [r1, r2].filter((r) => r.status === 'rejected');
@@ -338,7 +351,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
 
     it('tres publicar simultáneos: una sola sesión viva', async () => {
       const q = await questVinculada(A);
-      const rs = await Promise.allSettled([1, 2, 3].map((i) => (i === 2 ? A2 : A).svc.publicarSesionEnDispositivo(q.uid, sesionOk())));
+      const rs = await Promise.allSettled([1, 2, 3].map((i) => publ((i === 2 ? A2 : A).svc, q.uid, sesionOk())));
       assert.equal(rs.filter((r) => r.status === 'fulfilled').length, 1);
       assert.equal(await nRegistros(q.uid), 1);
     });
@@ -347,7 +360,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       const resumen = { canceladas: 0, iniciadas: 0 };
       for (let i = 0; i < 8; i++) {
         const q = await questVinculada(A);
-        const { sessionId: sid } = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+        const { sessionId: sid } = await publ(A.svc, q.uid, sesionOk());
         const cancelar = () => A.svc.cancelarSesion(q.uid, sid).then(() => 'ok', (e) => e.codigo);
         const iniciar = () => (i % 2 ? iniciaRest(q, sid) : iniciaQuest(q, sid).then(() => true, () => false));
         const [rc, ri] = i % 4 < 2
@@ -366,10 +379,10 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
 
     it('dos cancelar y dos solicitar simultáneos: una sola escritura efectiva', async () => {
       const q = await questVinculada(A);
-      const { sessionId: s1 } = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const { sessionId: s1 } = await publ(A.svc, q.uid, sesionOk());
       const rs = await Promise.all([A.svc.cancelarSesion(q.uid, s1), A2.svc.cancelarSesion(q.uid, s1)].map(codigo));
       assert.deepEqual(rs.slice().sort(), ['ok', 'sesion_no_cancelable']);
-      const { sessionId: s2 } = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const { sessionId: s2 } = await publ(A.svc, q.uid, sesionOk());
       await iniciaQuest(q, s2);
       const rs2 = await Promise.all([A.svc.solicitarCancelacion(q.uid, s2), A2.svc.solicitarCancelacion(q.uid, s2)].map(codigo));
       assert.deepEqual(rs2.slice().sort(), ['ok', 'sesion_no_cancelable']);
@@ -418,13 +431,13 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       let llamadas = 0;
       const F = await entrar('pa@example.test', { ejecutarCommit: async () => { llamadas++; throw errRed(); } });
       const q = await questVinculada(A);
-      const e = await F.svc.publicarSesionEnDispositivo(q.uid, sesionOk()).catch((x) => x);
+      const e = await publ(F.svc, q.uid, sesionOk()).catch((x) => x);
       assert.equal(e.codigo, 'resultado_desconocido');
       assert.match(e.sessionId, /^[A-Za-z0-9_-]{22}$/, 'devuelve el sessionId para reconciliar');
       assert.equal(llamadas, 1, 'el servicio NO reintenta solo');
       assert.equal(await F.svc.leerRegistro(q.uid, e.sessionId), null, 'reconciliación: no se escribió');
       assert.equal(await nRegistros(q.uid), 0);
-      const ok = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const ok = await publ(A.svc, q.uid, sesionOk());
       assert.notEqual(ok.sessionId, e.sessionId);
       assert.equal(await nRegistros(q.uid), 1);
     });
@@ -432,13 +445,13 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
     it('el commit SE APLICA pero la confirmación se pierde: resultado_desconocido; releer muestra la sesión y repetir no la duplica', async () => {
       const F = await entrar('pa@example.test', { ejecutarCommit: async (b) => { await b.commit(); throw errRed(); } });
       const q = await questVinculada(A);
-      const e = await F.svc.publicarSesionEnDispositivo(q.uid, sesionOk()).catch((x) => x);
+      const e = await publ(F.svc, q.uid, sesionOk()).catch((x) => x);
       assert.equal(e.codigo, 'resultado_desconocido');
       const r = await F.svc.leerRegistro(q.uid, e.sessionId);
       assert.equal(r.status, 'pending', 'reconciliación: sí se había aplicado');
       assert.equal((await F.svc.leerSesionVigente(q.uid)).sessionId, e.sessionId);
       // el «reintento» de la UI vuelve a pasar por la comprobación previa y se detiene
-      assert.equal(await codigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk())), 'sesion_pendiente_viva');
+      assert.equal(await codigo(publ(A.svc, q.uid, sesionOk())), 'sesion_pendiente_viva');
       assert.equal(await nRegistros(q.uid), 1, 'sin duplicados');
     });
 
@@ -446,7 +459,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       const F = await entrar('pa@example.test', { ejecutarCommit: () => new Promise(() => {}), tiempoEscrituraMs: 300 });
       const q = await questVinculada(A);
       const t0 = Date.now();
-      const e = await F.svc.publicarSesionEnDispositivo(q.uid, sesionOk()).catch((x) => x);
+      const e = await publ(F.svc, q.uid, sesionOk()).catch((x) => x);
       assert.equal(e.codigo, 'resultado_desconocido');
       assert.ok(Date.now() - t0 < 5000);
       assert.equal(await nRegistros(q.uid), 0);
@@ -457,8 +470,8 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       const F = await entrar('pa@example.test', { tiempoLecturaMs: 1500 });
       await disableNetwork(F.db);
       try {
-        const sid = (await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk())).sessionId;
-        assert.equal(await codigo(F.svc.publicarSesionEnDispositivo(q.uid, sesionOk())), 'red');
+        const sid = (await publ(A.svc, q.uid, sesionOk())).sessionId;
+        assert.equal(await codigo(publ(F.svc, q.uid, sesionOk())), 'red');
         assert.equal(await codigo(F.svc.cancelarSesion(q.uid, sid)), 'red');
         assert.equal(await codigo(F.svc.forzarCierre(q.uid, sid, 'motivo suficiente')), 'red');
         assert.equal(await codigo(F.svc.leerSesionVigente(q.uid)), 'red');
@@ -474,14 +487,14 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       connectFirestoreEmulator(db, '127.0.0.1', 1); // nadie escucha
       const svc = D.crearServicioDispositivos({ db, auth: { currentUser: { uid: 'pub-fisio-a', isAnonymous: false } }, tiempoLecturaMs: 800 });
       const t0 = Date.now();
-      assert.equal(await codigo(svc.publicarSesionEnDispositivo('dispositivo-x', sesionOk())), 'red');
+      assert.equal(await codigo(publ(svc, 'dispositivo-x', sesionOk())), 'red');
       assert.equal(await codigo(svc.cancelarSesion('dispositivo-x', sidNuevo())), 'red');
       assert.ok(Date.now() - t0 < 6000);
     });
 
     it('la red cae justo entre la lectura y la escritura de cancelar: resultado_desconocido; la escritura encolada puede aplicarse y el reintento ya no duplica', async () => {
       const q = await questVinculada(A);
-      const { sessionId: sid } = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const { sessionId: sid } = await publ(A.svc, q.uid, sesionOk());
       let cortada = false;
       let F;
       F = await entrar('pa@example.test', {
@@ -508,7 +521,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       const baja = A.svc.suscribirSesionVigente(q.uid, (r) => vistos.push(r === null ? null : D.estadoVista(r, Date.now())), (e) => errores.push(e));
       await hasta(() => vistos.length > 0);
       assert.equal(vistos.at(-1), null, 'sin buzón: null');
-      const p1 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const p1 = await publ(A.svc, q.uid, sesionOk());
       await hasta(() => vistos.at(-1) === 'pendiente');
       const regVistos = [];
       const baja2 = A.svc.suscribirRegistro(q.uid, p1.sessionId, (r) => regVistos.push(r && r.status));
@@ -518,7 +531,7 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       await hasta(() => vistos.at(-1) === 'cancelacion_solicitada');
       await cierraQuest(q, p1.sessionId, (await verReg(q.uid, p1.sessionId)).patientId, 'interrupted', 'cancelada_por_web');
       await hasta(() => vistos.at(-1) === 'interrumpida');
-      const p2 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const p2 = await publ(A.svc, q.uid, sesionOk());
       await hasta(() => vistos.at(-1) === 'pendiente' && regVistos.includes('interrupted'));
       await A.svc.cancelarSesion(q.uid, p2.sessionId);
       await hasta(() => vistos.at(-1) === 'cancelada');
@@ -527,14 +540,14 @@ describe('PR5c-3b-2 ciclo de vida de sesión (devices.ts) contra rules.next', ()
       for (const v of vistos) assert.ok(v === null || !/l[ií]nea|online/i.test(v));
       baja(); baja2();
       const n0 = vistos.length;
-      await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      await publ(A.svc, q.uid, sesionOk());
       await esperar(500);
       assert.equal(vistos.length, n0, 'tras darse de baja no llegan más eventos');
     });
 
     it('un fisio ajeno recibe permiso_denegado por onError (no datos); suscribirRegistro de un registro inexistente da null', async () => {
       const q = await questVinculada(A);
-      const p = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+      const p = await publ(A.svc, q.uid, sesionOk());
       const errs = []; const datos = [];
       const baja = B.svc.suscribirSesionVigente(q.uid, (r) => datos.push(r), (e) => errs.push(e.codigo));
       const baja2 = B.svc.suscribirRegistro(q.uid, p.sessionId, (r) => datos.push(r), (e) => errs.push(e.codigo));

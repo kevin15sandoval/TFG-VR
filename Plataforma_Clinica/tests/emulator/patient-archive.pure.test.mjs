@@ -171,15 +171,22 @@ describe('7. un archivado no puede recibir sesiones nuevas (servicio)', () => {
   it('identificadorParaQuest lanza paciente_archivado aunque tenga pid y alias válidos', () => {
     assert.throws(() => I.identificadorParaQuest(arch), (e) => e instanceof I.ErrorIdentidad && e.codigo === 'paciente_archivado');
   });
-  it('identificadorParaQuest sigue funcionando para activos e inactivos', () => {
+  it('identificadorParaQuest funciona para activos y rechaza inactivos (Fase 5: solo activos reciben sesiones)', () => {
     assert.deepEqual(I.identificadorParaQuest(P('x', PID1, { alias: 'P-007' })), { patientId: PID1, patientAlias: 'P-007' });
-    assert.deepEqual(I.identificadorParaQuest({ pid: PID1, alias: 'P-007', status: 'inactivo' }), { patientId: PID1, patientAlias: 'P-007' });
+    assert.throws(() => I.identificadorParaQuest({ pid: PID1, alias: 'P-007', status: 'inactivo' }),
+      (e) => e instanceof I.ErrorIdentidad && e.codigo === 'paciente_inactivo');
   });
-  it('exigirPacienteActivo: lanza para archivado, deja pasar a activo/inactivo y a null no lo trata como activo', () => {
-    assert.throws(() => I.exigirPacienteActivo(arch), (e) => e instanceof I.ErrorIdentidad && e.codigo === 'paciente_archivado');
+  it('exigirPacienteActivo: SOLO deja pasar a activo; archivado, inactivo, sin estado, estado desconocido y null no', () => {
     assert.doesNotThrow(() => I.exigirPacienteActivo(P('x')));
-    assert.doesNotThrow(() => I.exigirPacienteActivo({ status: 'inactivo' }));
+    assert.throws(() => I.exigirPacienteActivo(arch), (e) => e instanceof I.ErrorIdentidad && e.codigo === 'paciente_archivado');
+    for (const p of [{ status: 'inactivo' }, {}, { status: 'raro' }, { status: undefined }, { status: null }]) {
+      assert.throws(() => I.exigirPacienteActivo(p), (e) => e instanceof I.ErrorIdentidad && e.codigo === 'paciente_inactivo', JSON.stringify(p));
+    }
     assert.throws(() => I.exigirPacienteActivo(null), (e) => e instanceof I.ErrorIdentidad && e.codigo === 'paciente_inexistente');
+  });
+  it('el código paciente_inactivo tiene mensaje legible', () => {
+    try { I.exigirPacienteActivo({ status: 'inactivo' }); assert.fail('debía lanzar'); }
+    catch (e) { assert.match(e.message, /no está activo/i); }
   });
   it('el código paciente_archivado tiene mensaje legible', () => {
     try { I.exigirPacienteActivo(arch); assert.fail('debía lanzar'); }

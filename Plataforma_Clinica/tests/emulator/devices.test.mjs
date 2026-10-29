@@ -32,6 +32,19 @@ const generarSessionId = D.generarSessionId;
 
 const apps = [];
 let adminApp, aAuth, aDb;
+// Fase 5: las reglas exigen pid -> pacientesPorPid -> paciente ACTIVO con ese pid y alias. Siembra (Admin SDK, sin reglas)
+// ese estado coherente para la sesión que se va a publicar. Solo si pid y alias son VÁLIDOS: así las pruebas de formato
+// inválido siguen probando el formato y no la ausencia de paciente. Idempotente (no pisa un paciente ya sembrado).
+async function sembrarPacientePublicable(sesion) {
+  const pid = sesion?.patientId, alias = sesion?.patientAlias;
+  if (typeof pid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(pid) || typeof alias !== 'string' || !/^P-[0-9]{3,6}$/.test(alias)) return;
+  const idx = aDb.doc(`pacientesPorPid/${pid}`);
+  if ((await idx.get()).exists) return;
+  await aDb.doc(`pacientes/pub-${pid}`).set({ name: 'Sintetico', status: 'activo', pid, alias, aliasNum: Number(alias.slice(2)) });
+  await idx.set({ pacienteId: `pub-${pid}`, creadoEn: new Date() });
+}
+const publ = async (svc, dev, sesion, ...resto) => { await sembrarPacientePublicable(sesion); return svc.publicarSesionEnDispositivo(dev, sesion, ...resto); };
+
 let n = 0;
 
 function cliente() {
@@ -94,11 +107,13 @@ const cierraQuest = (q, sid, pid) => {
 };
 
 // Escritura CRUDA de una publicación (sin pasar por devices.ts) para comprobar que las REGLAS rechazan lo que el cliente ya filtra.
-const publicaCrudo = (owner, q, over = {}, sid = generarSessionId()) => {
+const publicaCrudo = async (owner, q, over = {}, sid = generarSessionId()) => {
   const venceEn = over.venceEn ?? Timestamp.fromMillis(Date.now() + 20 * 60_000);
+  const pid = over.patientId ?? generarPid();
+  await sembrarPacientePublicable({ patientId: pid, patientAlias: over.patientAlias ?? 'P-001' }); // Fase 5
   const b = writeBatch(owner.db);
   b.set(doc(owner.db, 'dispositivos', q.uid, 'sesiones_registro', sid), {
-    sessionId: sid, patientId: generarPid(), patientAlias: 'P-001', gameId: 'gems', duration: 300, difficulty: 'Fácil',
+    sessionId: sid, patientId: pid, patientAlias: 'P-001', gameId: 'gems', duration: 300, difficulty: 'Fácil',
     therapySide: 'Derecho', sessionType: 'Rehabilitación', deviceUid: q.uid, ownerUid: owner.auth.currentUser.uid,
     publicadaEn: serverTimestamp(), venceEn, status: 'pending', ...over,
   });
@@ -115,7 +130,8 @@ async function rutas() {
     }
   }
   for (const col of await aDb.listCollections()) await recorre(col);
-  return out.sort();
+  // Fase 5: los pacientes/índices sembrados por sembrarPacientePublicable son fixtures de las pruebas, no escrituras del servicio.
+  return out.filter((r) => !r.startsWith('pacientes/pub-') && !r.startsWith('pacientesPorPid/')).sort();
 }
 
 const denegado = (e) => e?.code === 'permission-denied' || e?.codigo === 'permiso_denegado';
@@ -200,7 +216,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     const q = await questVinculada(A, 'Quest consulta 1');
     const pid = generarPid();
     const t0 = Date.now();
-    const pub = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientId: pid }));
+    const pub = await publ(A.svc, q.uid, sesionOk({ patientId: pid }));
     assert.match(pub.sessionId, /^[A-Za-z0-9_-]{22}$/);
     assert.ok(pub.venceEn > t0 + 19 * 60_000 && pub.venceEn < t0 + 21 * 60_000, '20 min por defecto');
     assert.equal(pub.vencidaAnterior, null);
@@ -221,7 +237,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     assert.equal(D.estadoVista(vig, Date.now()), 'pendiente');
     assert.ok(!('enLinea' in vig) && !('online' in vig));
     // no se puede pisar una pendiente viva
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk()), 'sesion_pendiente_viva');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk()), 'sesion_pendiente_viva');
     assert.equal((await aDb.doc(`dispositivos/${q.uid}/sesion_activa/current`).get()).data().sessionId, pub.sessionId, 'el buzón no cambió');
     // cancelar (pending -> cancelled) y republicar
     await A.svc.cancelarSesion(q.uid, pub.sessionId);
@@ -230,19 +246,19 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     assert.ok(canc.finalizadaEn instanceof AdminTs);
     assert.equal(D.estadoVista(await A.svc.leerRegistro(q.uid, pub.sessionId), Date.now()), 'cancelada');
     await assertCodigo(A.svc.cancelarSesion(q.uid, pub.sessionId), 'sesion_no_cancelable');
-    const pub2 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientId: pid, gameId: 'luggage_handler' }));
+    const pub2 = await publ(A.svc, q.uid, sesionOk({ patientId: pid, gameId: 'luggage_handler' }));
     assert.notEqual(pub2.sessionId, pub.sessionId);
     assert.equal((await aDb.doc(`dispositivos/${q.uid}/sesion_activa/current`).get()).data().sessionId, pub2.sessionId);
     assert.equal((await aDb.doc(`dispositivos/${q.uid}/sesiones_registro/${pub.sessionId}`).get()).data().status, 'cancelled', 'el registro anterior se conserva');
     // la Quest inicia: ya no se puede cancelar a secas ni publicar encima
     await iniciaQuest(q, pub2.sessionId);
     await assertCodigo(A.svc.cancelarSesion(q.uid, pub2.sessionId), 'sesion_no_cancelable');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk()), 'sesion_en_curso');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk()), 'sesion_en_curso');
     await A.svc.solicitarCancelacion(q.uid, pub2.sessionId);
     const sol = (await aDb.doc(`dispositivos/${q.uid}/sesiones_registro/${pub2.sessionId}`).get()).data();
     assert.equal(sol.status, 'cancel_requested'); assert.equal(sol.cancelSolicitadaPor, 'pr5c-fisio-a'); assert.ok(sol.cancelSolicitadaEn instanceof AdminTs);
     assert.equal(D.estadoVista(await A.svc.leerRegistro(q.uid, pub2.sessionId), Date.now()), 'cancelacion_solicitada');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk()), 'sesion_en_curso');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk()), 'sesion_en_curso');
     assert.equal('limpiarSesion' in A.svc, false, 'limpiarSesion (DELETE) ya no existe');
   });
 
@@ -330,7 +346,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
   // ------------------------------------------------------------------ aislamiento entre fisios
   it('B no puede listar, renombrar, revocar, publicar, cancelar, solicitar ni forzar en dispositivos de A', async () => {
     const q = await questVinculada(A, 'Solo A');
-    const pub = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+    const pub = await publ(A.svc, q.uid, sesionOk());
     const sid = pub.sessionId;
     assert.equal((await B.svc.listarMisDispositivosUnaVez()).some((x) => x.uid === q.uid), false);
     // list sin filtro por owner, o filtrando por el owner de A: denegado por reglas
@@ -338,7 +354,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     await assertDenegado(getDocs(query(collection(B.db, 'dispositivos'), where('ownerUid', '==', 'pr5c-fisio-a'))), 'list con owner ajeno');
     await assertDenegado(B.svc.renombrarDispositivo(q.uid, 'hack'));
     await assertDenegado(B.svc.revocarDispositivo(q.uid));
-    await assertCodigo(B.svc.publicarSesionEnDispositivo(q.uid, sesionOk()), 'dispositivo_no_propio');
+    await assertCodigo(publ(B.svc, q.uid, sesionOk()), 'dispositivo_no_propio');
     // B ni siquiera puede leer el registro de A: todas las operaciones sobre él son permiso_denegado
     await assertDenegado(B.svc.cancelarSesion(q.uid, sid), 'cancelar ajeno');
     await assertDenegado(B.svc.solicitarCancelacion(q.uid, sid), 'solicitar ajeno');
@@ -372,7 +388,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
       await assertDenegado(X.svc.listarMisDispositivosUnaVez(), `${nombre}: listar`);
       await assertDenegado(X.svc.renombrarDispositivo(qv.uid, 'x'), `${nombre}: renombrar`);
       await assertDenegado(X.svc.revocarDispositivo(qv.uid), `${nombre}: revocar`);
-      await assertDenegado(X.svc.publicarSesionEnDispositivo(qv.uid, sesionOk()), `${nombre}: publicar`);
+      await assertDenegado(publ(X.svc, qv.uid, sesionOk()), `${nombre}: publicar`);
       await assertDenegado(X.svc.cancelarSesion(qv.uid, sidFalso), `${nombre}: cancelar`);
       await assertDenegado(X.svc.solicitarCancelacion(qv.uid, sidFalso), `${nombre}: solicitar`);
       await assertDenegado(X.svc.forzarCierre(qv.uid, sidFalso, 'motivo suficiente'), `${nombre}: forzar`);
@@ -382,7 +398,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     for (const f of [
       () => qv.svc.confirmarVinculo(q.codigo, 'x'), () => qv.svc.listarMisDispositivosUnaVez(),
       () => qv.svc.renombrarDispositivo(qv.uid, 'x'), () => qv.svc.revocarDispositivo(qv.uid),
-      () => qv.svc.publicarSesionEnDispositivo(qv.uid, sesionOk()), () => qv.svc.cancelarSesion(qv.uid, sidFalso),
+      () => publ(qv.svc, qv.uid, sesionOk()), () => qv.svc.cancelarSesion(qv.uid, sidFalso),
       () => qv.svc.solicitarCancelacion(qv.uid, sidFalso), () => qv.svc.forzarCierre(qv.uid, sidFalso, 'motivo suficiente'),
       () => qv.svc.marcarVencida(qv.uid, sidFalso), () => qv.svc.leerRegistro(qv.uid, sidFalso),
     ]) await assertCodigo(f(), 'sin_permiso');
@@ -411,8 +427,8 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
   it('Quest vinculada lee su buzón y su registro, no los de otras, no hace list y los documentos no llevan nombre real', async () => {
     const qa = await questVinculada(A, 'QA');
     const qb = await questVinculada(B, 'QB');
-    const pa = await A.svc.publicarSesionEnDispositivo(qa.uid, sesionOk());
-    const pb = await B.svc.publicarSesionEnDispositivo(qb.uid, sesionOk({ patientAlias: 'P-002' }));
+    const pa = await publ(A.svc, qa.uid, sesionOk());
+    const pb = await publ(B.svc, qb.uid, sesionOk({ patientAlias: 'P-002' }));
     const buzon = await getDoc(doc(qa.db, 'dispositivos', qa.uid, 'sesion_activa', 'current'));
     assert.equal(buzon.exists(), true);
     assert.deepEqual(Object.keys(buzon.data()).sort(), ['publicadaEn', 'sessionId', 'venceEn'], 'el buzón es solo un puntero');
@@ -440,11 +456,11 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
   it('Quest revocada: no lee buzón ni registro ni crea resultados; publicar sobre revocada falla (cliente y reglas)', async () => {
     const q = await questVinculada(A, 'Se revoca');
     const pid = generarPid();
-    const s1 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientId: pid }));
+    const s1 = await publ(A.svc, q.uid, sesionOk({ patientId: pid }));
     // antes de revocar la gafa sí puede iniciar la sesión y crear su resultado
     await iniciaQuest(q, s1.sessionId);
     await cierraQuest(q, s1.sessionId, pid);
-    const s2 = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientId: pid }));
+    const s2 = await publ(A.svc, q.uid, sesionOk({ patientId: pid }));
     await A.svc.revocarDispositivo(q.uid);
     const reg2 = ['dispositivos', q.uid, 'sesiones_registro', s2.sessionId];
     await assertDenegado(getDoc(doc(q.db, 'dispositivos', q.uid, 'sesion_activa', 'current')), 'revocada no lee el buzón');
@@ -456,7 +472,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     // el propietario conserva la lectura del historial aunque revoque
     assert.equal((await A.svc.leerRegistro(q.uid, s2.sessionId)).status, 'pending');
     // publicar sobre revocada: cliente
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk()), 'dispositivo_no_vinculado');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk()), 'dispositivo_no_vinculado');
     // y reglas (batch crudo del propietario)
     await assertDenegado(publicaCrudo(A, q, {}), 'reglas: propietario no publica en revocada');
     // terminal: no se puede volver a vincular ni reactivar
@@ -490,35 +506,35 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     }
     // cliente
     const q = await questVinculada(A, 'TTL');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk(), { ttlMs: 56 * 60_000 }), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk(), { ttlMs: 25 * 3600_000 }), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk(), { ttlMs: -1 }), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk(), { ttlMs: 0 }), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk(), { ttlMs: NaN }), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk(), { ttlMs: 56 * 60_000 }), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk(), { ttlMs: 25 * 3600_000 }), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk(), { ttlMs: -1 }), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk(), { ttlMs: 0 }), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk(), { ttlMs: NaN }), 'sesion_invalida');
     assert.equal((await aDb.doc(`dispositivos/${q.uid}/sesion_activa/current`).get()).exists, false, 'nada escrito tras los rechazos');
     const t0 = Date.now();
-    const def = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+    const def = await publ(A.svc, q.uid, sesionOk());
     assert.ok(Math.abs(def.venceEn - (t0 + 20 * 60_000)) < 5_000, 'por defecto 20 min');
     const rg = (await aDb.doc(`dispositivos/${q.uid}/sesiones_registro/${def.sessionId}`).get()).data();
     assert.ok(rg.venceEn instanceof AdminTs && rg.publicadaEn instanceof AdminTs, 'venceEn y publicadaEn son Timestamps reales');
     assert.equal(rg.venceEn.toMillis(), def.venceEn);
     await A.svc.cancelarSesion(q.uid, def.sessionId);
-    const max = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk(), { ttlMs: 55 * 60_000 });
+    const max = await publ(A.svc, q.uid, sesionOk(), { ttlMs: 55 * 60_000 });
     assert.ok(max.venceEn > Date.now() + 54 * 60_000 && max.venceEn < Date.now() + 56 * 60_000);
   });
 
   it('publicar: datos personales y campos fuera de contrato rechazados (lista blanca)', async () => {
     const q = await questVinculada(A, 'Lista blanca');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientName: 'PACIENTE-SINTETICO-1' })), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientAlias: 'PACIENTE-SINTETICO-1' })), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientId: 'a b' })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ patientName: 'PACIENTE-SINTETICO-1' })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ patientAlias: 'PACIENTE-SINTETICO-1' })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ patientId: 'a b' })), 'sesion_invalida');
     for (const id of ['pac-opaco-1', 'AbCdEfGhIjKlMnOpQrSt', 'PACIENTE-SINTETICO-1', `${generarPid()}x`]) {
-      await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ patientId: id })), 'sesion_invalida');
+      await assertCodigo(publ(A.svc, q.uid, sesionOk({ patientId: id })), 'sesion_invalida');
     }
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ sessionId: generarSessionId() })), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ gameId: 'otro' })), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ duration: 0 })), 'sesion_invalida');
-    await assertCodigo(A.svc.publicarSesionEnDispositivo(q.uid, sesionOk({ duration: 1.5 })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ sessionId: generarSessionId() })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ gameId: 'otro' })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ duration: 0 })), 'sesion_invalida');
+    await assertCodigo(publ(A.svc, q.uid, sesionOk({ duration: 1.5 })), 'sesion_invalida');
     assert.equal((await aDb.doc(`dispositivos/${q.uid}/sesion_activa/current`).get()).exists, false);
     // reglas: clave extra / patientId que no es pid con escritura cruda (control: el batch crudo correcto pasa en otra Quest)
     await assertDenegado(publicaCrudo(A, q, { patientName: 'X' }), 'clave patientName');
@@ -542,8 +558,8 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     const qa = await questVinculada(A, 'P1');
     const qb = await questVinculada(B, 'P2');
     const pidA = generarPid(), pidB = generarPid();
-    const sa = await A.svc.publicarSesionEnDispositivo(qa.uid, sesionOk({ patientId: pidA, patientAlias: 'P-001' }));
-    const sb = await B.svc.publicarSesionEnDispositivo(qb.uid, sesionOk({ patientId: pidB, patientAlias: 'P-002' }));
+    const sa = await publ(A.svc, qa.uid, sesionOk({ patientId: pidA, patientAlias: 'P-001' }));
+    const sb = await publ(B.svc, qb.uid, sesionOk({ patientId: pidB, patientAlias: 'P-002' }));
     await iniciaQuest(qa, sa.sessionId);
     await iniciaQuest(qb, sb.sessionId);
     // Quest A con el paciente de la sesión de B / con un sessionId ajeno: denegado
@@ -574,7 +590,7 @@ describe('PR5c-1 dispositivos contra rules.next', () => {
     assert.deepEqual(await rutas(), t0);
     await A.svc.renombrarDispositivo(q.uid, 'Rutas 2');
     assert.deepEqual(await rutas(), t0);
-    const pub = await A.svc.publicarSesionEnDispositivo(q.uid, sesionOk());
+    const pub = await publ(A.svc, q.uid, sesionOk());
     assert.deepEqual(await rutas(), [...t0, `dispositivos/${q.uid}/sesion_activa/current`, `dispositivos/${q.uid}/sesiones_registro/${pub.sessionId}`].sort());
     assert.equal((await aDb.doc('sesion_activa/current').get()).exists, false, 'la sesión global de la raíz no se toca');
     assert.equal((await aDb.doc(`sesiones/${pub.sessionId}`).get()).exists, false, "publicar no crea resultados");

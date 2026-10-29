@@ -195,6 +195,7 @@ describe('archivado: sin asignación de identidad nueva', () => {
     const b = writeBatch(db);
     b.update(pRef(db, 'pac-arch-sin'), { alias: 'P-001', aliasNum: 1, pid: PID, updatedAt: serverTimestamp() });
     b.set(doc(db, 'config/aliasPacientes'), { ultimo: 1, ultimoPacienteId: 'pac-arch-sin', actualizadoEn: serverTimestamp() });
+    b.set(doc(db, `pacientesPorPid/${PID}`), { pacienteId: 'pac-arch-sin', creadoEn: serverTimestamp() });
     await ko(b.commit());
     assert.equal((await seed_get('pacientes/pac-arch-sin')).pid, undefined);
   });
@@ -203,6 +204,7 @@ describe('archivado: sin asignación de identidad nueva', () => {
     const b = writeBatch(db);
     b.update(pRef(db, 'pac-act-sin'), { alias: 'P-001', aliasNum: 1, pid: PID, updatedAt: serverTimestamp() });
     b.set(doc(db, 'config/aliasPacientes'), { ultimo: 1, ultimoPacienteId: 'pac-act-sin', actualizadoEn: serverTimestamp() });
+    b.set(doc(db, `pacientesPorPid/${PID}`), { pacienteId: 'pac-act-sin', creadoEn: serverTimestamp() });
     await ok(b.commit());
   });
 });

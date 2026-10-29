@@ -29,6 +29,7 @@ export type CodigoErrorIdentidad =
   | "alias_agotado"
   | "pid_invalido"             // el generador devolvió un pid que no cumple el formato
   | "paciente_archivado"       // PR5c-3c: un paciente archivado no recibe identidad ni sesiones nuevas
+  | "paciente_inactivo"        // Fase 5: solo un paciente 'activo' recibe sesiones nuevas
   | "sin_identidad"            // se pidió el identificador de la Quest de un paciente aún sin alias/pid
   | "permiso_denegado"
   | "conflicto"                // reintentos por concurrencia agotados
@@ -59,6 +60,7 @@ const MENSAJES: Record<CodigoErrorIdentidad, string> = {
   alias_agotado: "Se agotó la numeración de alias.",
   pid_invalido: "El identificador generado no es válido.",
   paciente_archivado: "El paciente está archivado: no puede recibir sesiones nuevas.",
+  paciente_inactivo: "El paciente no está activo: solo los pacientes activos pueden recibir sesiones nuevas.",
   sin_identidad: "El paciente todavía no tiene alias ni identificador para la gafa.",
   permiso_denegado: "El servidor rechazó la asignación de identidad: sin permiso.",
   conflicto: "No se pudo asignar el alias por concurrencia. Inténtalo de nuevo.",
@@ -228,8 +230,14 @@ async function transaccion(tx: Transaction, db: Firestore, pacienteId: string, n
   const pid = nuevoPid();
   if (!pidValido(pid)) throw err("pid_invalido");
   const alias = aliasDeNumero(aliasNum);
+  // Fase 5: índice pacientesPorPid/{pid}. Si el pid ya está en uso (colisión astronómica o generador defectuoso) NO se
+  // asigna: las reglas lo denegarían igualmente (crear sobre un documento existente es un update). Lectura antes de escribir.
+  const iRef = doc(db, "pacientesPorPid", pid);
+  const iSnap = await leer(tx, iRef);
+  if (iSnap.exists()) throw err("pid_invalido");
 
   tx.set(cRef, { ultimo: aliasNum, ultimoPacienteId: pacienteId, actualizadoEn: serverTimestamp() });
+  tx.set(iRef, { pacienteId, creadoEn: serverTimestamp() });
   tx.update(pRef, { alias, aliasNum, pid, updatedAt: serverTimestamp() });
   return { pid, alias, aliasNum, nueva: true };
 }
@@ -321,6 +329,8 @@ export function pacienteArchivado(p: unknown): boolean {
 export function exigirPacienteActivo(p: unknown): void {
   if (typeof p !== "object" || p === null) throw err("paciente_inexistente");
   if (pacienteArchivado(p)) throw err("paciente_archivado");
+  // Fase 5 (decisión D-1): SOLO 'activo' recibe sesiones nuevas. Un estado ausente o desconocido NO es activo (falla cerrado).
+  if ((p as { status?: unknown }).status !== "activo") throw err("paciente_inactivo");
 }
 
 function agrupar<P>(pacientes: Iterable<P>, clave: (p: P) => string | null): Map<string, P[]> {
@@ -495,9 +505,10 @@ export interface IdentificadorQuest {
   patientAlias: string;  // = alias P-NNN
 }
 
-/** Lista blanca explícita: nunca copia nombre, DNI, correo, iniciales, notas ni el id de Firestore. Rechaza archivados. */
+/** Lista blanca explícita: nunca copia nombre, DNI, correo, iniciales, notas ni el id de Firestore. Rechaza archivados e inactivos. */
 export function identificadorParaQuest(p: { pid?: unknown; alias?: unknown; status?: unknown }): IdentificadorQuest {
   if (pacienteArchivado(p)) throw err("paciente_archivado");
+  if (p?.status === "inactivo") throw err("paciente_inactivo"); // proyección pura: un 'status' ausente lo decide exigirPacienteActivo
   if (!pidValido(p?.pid) || !aliasValido(p?.alias)) throw err("sin_identidad");
   return { patientId: p.pid, patientAlias: p.alias };
 }

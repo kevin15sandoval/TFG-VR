@@ -164,6 +164,9 @@ describe('PR5c-3b-1 ciclo de vida persistente de sesión (emulador, identidades 
       ['life-fisio-a', 'life.a@example.test', true, 'fisioterapeuta'], ['life-fisio-b', 'life.b@example.test', true, 'fisioterapeuta'],
       ['life-admin', 'life.admin@example.test', true, 'admin'], ['life-noverif', 'life.nv@example.test', false, 'fisioterapeuta'],
     ]) { await aAuth.createUser({ uid, email, password: PASSWORD, emailVerified: ver }); await aDb.doc(`usuarios/${uid}`).set({ rol }); }
+    // Fase 5: la publicación exige pid -> pacientesPorPid -> paciente ACTIVO con ese pid y alias.
+    await aDb.doc('pacientes/pac-life').set({ name: 'Sintetico', status: 'activo', pid: PID, alias: 'P-001', aliasNum: 1 });
+    await aDb.doc(`pacientesPorPid/${PID}`).set({ pacienteId: 'pac-life', creadoEn: new Date() });
     A = await fisio('life.a@example.test'); B = await fisio('life.b@example.test');
     ADMIN = await fisio('life.admin@example.test'); NOVERIF = await fisio('life.nv@example.test');
   });

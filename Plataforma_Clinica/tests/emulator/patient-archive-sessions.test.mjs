@@ -64,7 +64,11 @@ const paciente = (pid, over = {}) => ({
   diagnosis: 'Dato sintético', sessions: 0, status: 'activo', colorIdx: 1, notes: '', createdAt: AdminTs.now(),
   alias: 'P-001', aliasNum: 1, pid, ...over,
 });
-async function sembrarPaciente(id, pid, over = {}) { await aDb.doc(`pacientes/${id}`).set(paciente(pid, over)); }
+async function sembrarPaciente(id, pid, over = {}) {
+  await aDb.doc(`pacientes/${id}`).set(paciente(pid, over));
+  // Fase 5: índice pacientesPorPid (estado coherente tras la asignación de identidad)
+  if (typeof pid === 'string' && /^[A-Za-z0-9_-]{22}$/.test(pid)) await aDb.doc(`pacientesPorPid/${pid}`).set({ pacienteId: id, creadoEn: AdminTs.now() });
+}
 /** Dispositivo sintético (sin Quest real) propiedad de `owner`. */
 async function sembrarDisp(owner, estado = 'vinculado') {
   const id = `dev-sint-${nd++}`;
@@ -454,12 +458,12 @@ describe('PR5c-3c archivado + cancelación atómica de sesiones pendientes propi
     await archivar(FA, 'c3');
     assert.equal((await verReg(dev, sessionId)).status, 'cancelled');
   });
-  it('orden determinista 2 (HUECO conocido): archivar -> publicar con el servicio de dispositivos NO se bloquea en servidor', async () => {
+  it('orden determinista 2 (Fase 5): archivar -> publicar con el servicio de dispositivos SE BLOQUEA en servidor (índice pid)', async () => {
     const pid = generarPid(); await sembrarPaciente('c4', pid); const dev = await sembrarDisp('as-a');
     await archivar(FA, 'c4');
-    const { sessionId } = await FA.svc.publicarSesionEnDispositivo(dev, sesionDe(pid));
-    assert.equal((await verReg(dev, sessionId)).status, 'pending',
-      'las reglas no pueden buscar el paciente por pid: el bloqueo es solo de cliente (decisión del autor pendiente)');
+    await assert.rejects(FA.svc.publicarSesionEnDispositivo(dev, sesionDe(pid)), (e) => e.codigo === 'permiso_denegado' || e.code === 'permission-denied');
+    assert.equal((await aDb.doc(curPath(dev)).get()).exists, false, 'no queda buzón');
+    assert.equal((await aDb.collection(`dispositivos/${dev}/sesiones_registro`).get()).size, 0, 'no queda registro huérfano');
   });
   it('archivar vs inicio de la Quest (pending -> running, Promise.all): o gana el inicio (sesion_en_curso) o gana el archivado (cancelled)', async () => {
     for (let k = 0; k < 3; k++) {

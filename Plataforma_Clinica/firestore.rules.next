@@ -302,7 +302,10 @@ service cloud.firestore {
             && d.publicadaEn == request.time
             && d.venceEn is timestamp && d.venceEn > request.time
             && d.venceEn <= request.time + duration.value(1, 'h')
-            && getAfter(curRuta()).data.sessionId == sid;
+            && getAfter(curRuta()).data.sessionId == sid
+            // Fase 5: el pid debe resolverse (indice) a un paciente que EXISTE, cuyo pid y alias coinciden y que esta
+            // 'activo'. Bloquea inactivos y archivados en SERVIDOR. Falla cerrado si falta el indice (hasta el backfill).
+            && pidPublicable(d.patientId, d.patientAlias);
         }
         function dif() { return request.resource.data.diff(resource.data).affectedKeys(); }
         function nSt() { return request.resource.data.status; }
@@ -598,6 +601,21 @@ service cloud.firestore {
       return /databases/$(database)/documents/pacientes/$(pacienteId);
     }
 
+    function idxRuta(pid) {
+      return /databases/$(database)/documents/pacientesPorPid/$(pid);
+    }
+
+    // Fase 5: el pid existe en el indice, apunta a un paciente real con ESE pid y ESE alias, y esta 'activo'.
+    // Lecturas: indice + paciente (2 documentos distintos).
+    function pidPublicable(pid, alias) {
+      return exists(idxRuta(pid))
+        && idOpaco(get(idxRuta(pid)).data.get('pacienteId', null))
+        && exists(pacRuta(get(idxRuta(pid)).data.pacienteId))
+        && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('pid', null) == pid
+        && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('alias', null) == alias
+        && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('status', null) == 'activo';
+    }
+
     function ultimoAntes() {
       return exists(contRuta()) ? get(contRuta()).data.ultimo : 0;
     }
@@ -620,7 +638,10 @@ service cloud.firestore {
         && ultimoAntes() == n.aliasNum - 1
         && existsAfter(contRuta())
         && getAfter(contRuta()).data.ultimo == n.aliasNum
-        && getAfter(contRuta()).data.ultimoPacienteId == pacienteId;
+        && getAfter(contRuta()).data.ultimoPacienteId == pacienteId
+        // Fase 5: el indice pacientesPorPid/{pid} se crea en el MISMO commit y apunta a este paciente.
+        && existsAfter(idxRuta(n.pid))
+        && getAfter(idxRuta(n.pid)).data.pacienteId == pacienteId;
     }
 
     match /pacientes/{id} {
@@ -660,6 +681,27 @@ service cloud.firestore {
             && request.resource.data.archivadoPor == request.auth.uid)
         );
       allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------ indice pid -> paciente (Fase 5)
+    // pacientesPorPid/{pid} = { pacienteId, creadoEn }. NO duplica el estado: las reglas leen el paciente real.
+    //  - Unicidad: el pid es el ID del documento; crear sobre uno existente es un update y se deniega (inmutable).
+    //  - Correspondencia: solo se crea en el mismo commit en que ese paciente (sin pid antes) recibe ESE pid.
+    //  - Lectura: solo clinicos (get); nunca list; la Quest (anonima) no lo lee. GLOBAL: solo datos sinteticos hasta D1.
+    //  - Pacientes con pid anterior al indice: NO se crean desde cliente; backfill con Admin SDK (scripts/).
+    match /pacientesPorPid/{pid} {
+      allow get: if esClinico();
+      allow list: if false;
+      allow create: if esClinico()
+        && pidOk(pid)
+        && request.resource.data.keys().hasOnly(['pacienteId', 'creadoEn'])
+        && request.resource.data.keys().hasAll(['pacienteId', 'creadoEn'])
+        && idOpaco(request.resource.data.pacienteId)
+        && request.resource.data.creadoEn == request.time
+        && exists(pacRuta(request.resource.data.pacienteId))
+        && !('pid' in get(pacRuta(request.resource.data.pacienteId)).data)
+        && getAfter(pacRuta(request.resource.data.pacienteId)).data.get('pid', null) == pid;
+      allow update, delete: if false;
     }
 
     // Contador global de alias (sin multi-clínica: ver D1 en el contrato; futuro clinicas/{id}/config/aliasPacientes).

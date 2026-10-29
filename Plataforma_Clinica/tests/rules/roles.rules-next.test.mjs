@@ -73,6 +73,9 @@ beforeEach(async () => {
     await setDoc(doc(db, 'usuarios/clin-sinverif'), { rol: 'fisioterapeuta', creadoEn: Timestamp.now() });
     // anónimo con doc usuarios plantado (no debe contar como clínico)
     await setDoc(doc(db, `usuarios/${GAFA_A}`), { rol: 'admin', creadoEn: Timestamp.now() });
+    // Fase 5: la publicación exige pid -> índice -> paciente ACTIVO con ese pid y alias (P-001).
+    await setDoc(doc(db, 'pacientes/pac-roles-1'), { name: 'Sintetico', status: 'activo', pid: PID1, alias: 'P-001', aliasNum: 1 });
+    await setDoc(doc(db, `pacientesPorPid/${PID1}`), { pacienteId: 'pac-roles-1', creadoEn: Timestamp.now() });
   });
 });
 
@@ -932,7 +935,7 @@ describe('pacientes', () => {
     await seedPaciente();
     await ok(getDoc(doc(c1(), 'pacientes/pac-1')));
     const l = await ok(getDocs(collection(c1(), 'pacientes')));
-    assert.equal(l.size, 1);
+    assert.equal(l.size, 2); // el creado aquí + pac-roles-1 (sembrado globalmente para publicar, Fase 5)
     await ok(setDoc(doc(c1(), 'pacientes/pac-2'), newPaciente()));
     await ok(updateDoc(doc(c1(), 'pacientes/pac-1'), { notes: 'ok', updatedAt: serverTimestamp() }));
     await ko(deleteDoc(doc(c1(), 'pacientes/pac-1'))); // PR5c-3c: el borrado se sustituyó por archivado (archive.rules-next.test.mjs)

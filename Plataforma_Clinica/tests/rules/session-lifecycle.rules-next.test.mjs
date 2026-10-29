@@ -46,6 +46,11 @@ beforeEach(async () => {
   await seed(async (db) => {
     for (const [u, r] of [['clin-1', 'fisioterapeuta'], ['clin-2', 'fisioterapeuta'], ['admin-1', 'admin']]) await setDoc(doc(db, `usuarios/${u}`), { rol: r });
     await setDoc(doc(db, 'usuarios/clin-nv'), { rol: 'fisioterapeuta' });
+    // Fase 5: la publicación exige pid -> índice -> paciente ACTIVO con ese pid y alias.
+    for (const [id, pid, alias] of [['pac-life-1', PID, 'P-001'], ['pac-life-2', 'pidyyyyyyyyyyyyyyyyyyy', 'P-002']]) {
+      await setDoc(doc(db, `pacientes/${id}`), { name: 'Sintetico', status: 'activo', pid, alias, aliasNum: Number(alias.slice(2)) });
+      await setDoc(doc(db, `pacientesPorPid/${pid}`), { pacienteId: id, creadoEn: Timestamp.now() });
+    }
     await setDoc(doc(db, 'dispositivos/gafa-1'), { estado: 'vinculado', ownerUid: 'clin-1', codigoActual: 'AAAAAAAA', creadoEn: Timestamp.now() });
     await setDoc(doc(db, 'dispositivos/gafa-2'), { estado: 'vinculado', ownerUid: 'clin-2', codigoActual: 'AAAAAAAA', creadoEn: Timestamp.now() });
     await setDoc(doc(db, 'dispositivos/gafa-rev'), { estado: 'revocado', ownerUid: 'clin-1', codigoActual: 'AAAAAAAA', creadoEn: Timestamp.now() });
@@ -138,7 +143,9 @@ describe('publicacion atomica (registro + buzon en un batch)', () => {
     await ko(publica(clin('clin-1'), 'gafa-1', SA, { over: { patientAlias: 'P-1234567' } }));
     await ko(publica(clin('clin-1'), 'gafa-1', SA, { over: { patientAlias: 'Juan Perez' } }));
     await ko(publica(clin('clin-1'), 'gafa-1', SA, { over: { patientAlias: 'p-001' } }));
-    await ok(publica(clin('clin-1'), 'gafa-1', SA, { over: { patientAlias: 'P-123456' } }));
+    // el alias debe además COINCIDIR con el del paciente del índice (Fase 5); el rango P-ddd..dddddd lo prueban alias-pid.*
+    await ko(publica(clin('clin-1'), 'gafa-1', SA, { over: { patientAlias: 'P-123456' } }));
+    await ok(publica(clin('clin-1'), 'gafa-1', SA, { over: { patientAlias: 'P-001' } }));
   });
   it('status != pending al crear / campos extra / nombre real: denegado', async () => {
     await ko(publica(clin('clin-1'), 'gafa-1', SA, { over: { status: 'running' } }));

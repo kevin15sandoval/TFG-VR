@@ -64,10 +64,15 @@ const seedContador = (ultimo, ultimoPacienteId = 'pac-x') => seed((db) => setDoc
 const seedAsignado = (id, n) => seed((db) => setDoc(pRef(db, id), paciente(identidad(n))));
 
 /** Asignación completa en un batch (equivalente a la transacción de patientIdentity.ts para las reglas). */
-function asigna(db, id, n, pOver = {}, cOver = {}) {
+function asigna(db, id, n, pOver = {}, cOver = {}, { indice = true, iOver = {} } = {}) {
   const b = writeBatch(db);
   b.update(pRef(db, id), { ...identidad(n), updatedAt: serverTimestamp(), ...pOver });
   b.set(cRef(db), { ultimo: n, ultimoPacienteId: id, actualizadoEn: serverTimestamp(), ...cOver });
+  // Fase 5: el índice pacientesPorPid/{pid} nace en el MISMO commit (si el pid de la prueba es un id de documento posible).
+  const pid = 'pid' in pOver ? pOver.pid : pidDe(n);
+  if (indice && typeof pid === 'string' && pid.length > 0 && !pid.includes('/')) {
+    b.set(doc(db, `pacientesPorPid/${pid}`), { pacienteId: id, creadoEn: serverTimestamp(), ...iOver });
+  }
   return b.commit();
 }
 const contador = async () => (await seed_get('config/aliasPacientes'));
@@ -107,7 +112,9 @@ describe('asignación válida', () => {
       const c = await tx.get(cRef(db));
       const n = c.data().ultimo + 1;
       await tx.get(pRef(db, 'pac-2'));
+      await tx.get(doc(db, `pacientesPorPid/${pidDe(n)}`));
       tx.set(cRef(db), { ultimo: n, ultimoPacienteId: 'pac-2', actualizadoEn: serverTimestamp() });
+      tx.set(doc(db, `pacientesPorPid/${pidDe(n)}`), { pacienteId: 'pac-2', creadoEn: serverTimestamp() });
       tx.update(pRef(db, 'pac-2'), { ...identidad(n), updatedAt: serverTimestamp() });
     }));
     assert.equal((await seed_get('pacientes/pac-2')).alias, 'P-002');
