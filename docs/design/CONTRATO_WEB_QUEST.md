@@ -59,6 +59,9 @@ La Quest **no lee** `pacientes` ni `pacientesPorPid`. El índice es invisible pa
 - [PEND] Backfill del índice (Admin SDK, idempotente, `--dry-run` por defecto): no implementado ni ejecutado.
 - [PEND] Pruebas en Quest 3 física: nada de este contrato está probado en dispositivo.
 
+- [PEND] Interfaz web (botones Desactivar/Reactivar, filtro de pacientes sesionables, formulario sin estado): **sin pruebas automáticas y sin comprobar en navegador**; lo marcado [P] arriba se refiere a servicio y reglas en emulador.
+- [PEND] Hallazgo de QA: con `get()` la regla de publicación permite desactivar y publicar en el MISMO batch de un clínico malicioso; mitigación `getAfter` propuesta, pendiente de decisión del autor. No afecta a la Quest.
+
 ## 6. Cómo contrastar este contrato
 
 Cada equipo marca en su lado qué punto de las secciones 1–2 cumple y con qué prueba. Cualquier cambio de campo, ruta, estado o permiso que afecte a la gafa se propone aquí **antes** de implementarse.

@@ -1,6 +1,14 @@
-# Fase 5 — Transiciones de paciente e índice `pacientesPorPid` (DISEÑO, sin implementar)
+# Fase 5 — Transiciones de paciente e índice `pacientesPorPid` (diseño original; ver estado actual)
 
-Estado: **propuesta para aprobación del autor**. Nada de esto está implementado, probado ni desplegado.
+> **ACTUALIZACIÓN (HEAD `73a0d97`, rama `feat/022-indice-pid-publicacion-activa`).** Este documento es el diseño aprobado (D-1 a D-5);
+> el texto de abajo conserva su redacción original, escrita ANTES de implementar. Estado real:
+> **[I][P] en emulador** índice `pacientesPorPid`, publicación solo a `activo` en `firestore.rules.next`, `desactivarPaciente` atómico, rama de reglas `activo ⇄ inactivo`,
+> formulario sin estado y botones Desactivar/Reactivar (la interfaz NO tiene pruebas automáticas ni se ha visto en navegador), pruebas CARRERA deterministas.
+> **[PEND]** backfill del índice (no implementado ni ejecutado), D-3 (inicio de la Quest, a acordar con Codex), mitigación `getAfter` (hallazgo de Elena, a decidir),
+> D1 (aislamiento por clínica), despliegue de reglas, y toda prueba en Firebase real o Quest 3 física. La mitigación C-1 (escribir en el índice) NO se implementó: la prueba CARRERA demostró en el emulador que no hace falta.
+> Cifras actuales y contrato con la Quest: `CONTRATO_WEB_QUEST.md`. Cifras en `73a0d97`: `npm test` 42, `test:rules` 349, `test:emulator` 404, build OK.
+
+Estado original del documento: **propuesta para aprobación del autor**. Nada de esto estaba implementado, probado ni desplegado.
 Base: rama `fix/021-archivado-fallo-cerrado` (HEAD en el momento de redactar: `0cfc880`). Sin push, sin despliegue, sin migración.
 Leyenda: **[I]** implementado · **[P]** probado en emulador · **[PEND]** pendiente · **[HIP]** hipótesis a verificar con prueba.
 
