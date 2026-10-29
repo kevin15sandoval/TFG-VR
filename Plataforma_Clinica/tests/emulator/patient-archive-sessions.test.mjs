@@ -380,6 +380,156 @@ describe('PR5c-3c archivado + cancelación atómica de sesiones pendientes propi
     assert.equal((await verReg(dev, sid)).status, 'pending');
   });
 
+  // ================================================================ Fase 5: desactivarPaciente (activo -> inactivo, atómico)
+  const desactivar = (c, pacienteId, extra = {}) => A.desactivarPaciente({ db: c.db, pacienteId, uid: c.uid, ...extra });
+  const codigoDe = (cod) => (e) => e instanceof A.ErrorArchivado && e.codigo === cod;
+
+  it('desactivar: cancela la pending propia y deja inactivo, en la misma operación', async () => {
+    const pid = generarPid(); await sembrarPaciente('d1', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    const r = await desactivar(FA, 'd1');
+    assert.equal(r.yaInactivo, false); assert.deepEqual(r.sesionesCanceladas, [`${dev}/${sid}`]);
+    const reg = await verReg(dev, sid);
+    assert.equal(reg.status, 'cancelled'); assert.equal(reg.motivo, 'cancelada_por_web'); assert.equal(reg.cierrePor, 'as-a');
+    assert.equal((await verPac('d1')).status, 'inactivo');
+  });
+  it('desactivar con running / cancel_requested: sesion_en_curso, NADA cambia y el resultado se conserva', async () => {
+    for (const st of ['running', 'cancel_requested']) {
+      const pid = generarPid(); const id = `d2-${st}`; await sembrarPaciente(id, pid);
+      const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid, st);
+      await aDb.doc(`sesiones/${sid}`).set({ patientId: pid, sessionId: sid, score: 5 }); // resultado parcial ya guardado
+      await assert.rejects(desactivar(FA, id), codigoDe('sesion_en_curso'), st);
+      assert.equal((await verPac(id)).status, 'activo', st);
+      assert.equal((await verReg(dev, sid)).status, st, st);
+      assert.equal((await aDb.doc(`sesiones/${sid}`).get()).exists, true, `${st}: resultado intacto`);
+    }
+  });
+  it('desactivar: running en un dispositivo y pending en otro -> sesion_en_curso y la pending TAMBIÉN queda intacta', async () => {
+    const pid = generarPid(); await sembrarPaciente('d3', pid);
+    const d1 = await sembrarDisp('as-a'); const s1 = await sembrarSesion(d1, 'as-a', pid, 'running');
+    const d2 = await sembrarDisp('as-a'); const s2 = await sembrarSesion(d2, 'as-a', pid);
+    await assert.rejects(desactivar(FA, 'd3'), codigoDe('sesion_en_curso'));
+    assert.equal((await verReg(d2, s2)).status, 'pending'); assert.equal((await verReg(d1, s1)).status, 'running');
+    assert.equal((await verPac('d3')).status, 'activo');
+  });
+  it('desactivar: sesiones terminales y pendientes de OTRO paciente no se tocan', async () => {
+    const pid = generarPid(), otro = generarPid(); await sembrarPaciente('d4', pid);
+    const d1 = await sembrarDisp('as-a'); const s1 = await sembrarSesion(d1, 'as-a', pid, 'completed', { finalizadaEn: AdminTs.now() });
+    const d2 = await sembrarDisp('as-a'); const s2 = await sembrarSesion(d2, 'as-a', otro);
+    const r = await desactivar(FA, 'd4');
+    assert.deepEqual(r.sesionesCanceladas, []);
+    assert.equal((await verReg(d1, s1)).status, 'completed'); assert.equal((await verReg(d2, s2)).status, 'pending');
+    assert.equal((await verPac('d4')).status, 'inactivo');
+  });
+  it('desactivar: pending VENCIDA también se cancela (el reloj del cliente no decide)', async () => {
+    const pid = generarPid(); await sembrarPaciente('d5', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid, 'pending', { venceEn: AdminTs.fromMillis(Date.now() - 10 * MIN) });
+    await desactivar(FA, 'd5');
+    assert.equal((await verReg(dev, sid)).status, 'cancelled');
+  });
+  it('desactivar es idempotente: si ya es inactivo no escribe ni cancela nada', async () => {
+    const pid = generarPid(); await sembrarPaciente('d6', pid, { status: 'inactivo' });
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    const r = await desactivar(FA, 'd6');
+    assert.equal(r.yaInactivo, true); assert.deepEqual(r.sesionesCanceladas, []);
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('desactivar: un archivado o un estado desconocido NO se desactivan (estado_no_desactivable)', async () => {
+    for (const st of ['archivado', 'raro']) {
+      const pid = generarPid(); const id = `d7-${st}`;
+      await sembrarPaciente(id, pid, { status: st, ...(st === 'archivado' ? { archivadoEn: AdminTs.now(), archivadoPor: 'as-a' } : {}) });
+      const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+      await assert.rejects(desactivar(FA, id, { listarDispositivos: async () => [dev] }), codigoDe('estado_no_desactivable'), st);
+      assert.equal((await verPac(id)).status, st); assert.equal((await verReg(dev, sid)).status, 'pending', st);
+    }
+  });
+  it('desactivar: paciente inexistente / id inválido / uid vacío -> errores tipados sin escribir', async () => {
+    await assert.rejects(desactivar(FA, 'no-existe'), codigoDe('paciente_inexistente'));
+    await assert.rejects(desactivar(FA, 'a/b'), codigoDe('paciente_inexistente'));
+    await assert.rejects(A.desactivarPaciente({ db: FA.db, pacienteId: 'x', uid: '' }), codigoDe('uid_invalido'));
+  });
+  it('desactivar FALLA CERRADO: lectura previa o listado de dispositivos fallan -> error y NADA cambia', async () => {
+    const pid = generarPid(); await sembrarPaciente('d8', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await assert.rejects(desactivar(FA, 'd8', { leerDoc: () => Promise.reject(fallo('unavailable')) }), codigoDe('red'));
+    await assert.rejects(desactivar(FA, 'd8', { listarDispositivos: () => Promise.reject(fallo('unavailable')) }), codigoDe('red'));
+    assert.equal((await verPac('d8')).status, 'activo'); assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('desactivar: el pid cambia durante la operación -> conflicto y NADA escrito', async () => {
+    const pid = generarPid(), pid2 = generarPid(); await sembrarPaciente('d9', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await assert.rejects(
+      desactivar(FA, 'd9', { listarDispositivos: async () => { await aDb.doc('pacientes/d9').update({ pid: pid2 }); return [dev]; } }), codigoDe('conflicto'));
+    assert.equal((await verPac('d9')).status, 'activo'); assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('desactivar es ATÓMICO: si las reglas deniegan la 2ª cancelación se revierte TODO (ninguna cancelada, paciente activo)', async () => {
+    const pid = generarPid(); await sembrarPaciente('d10', pid);
+    const d1 = await sembrarDisp('as-a'); const s1 = await sembrarSesion(d1, 'as-a', pid);
+    const d2 = await sembrarDisp('as-a'); const s2 = await sembrarSesion(d2, 'as-a', pid);
+    let nReg = 0;
+    const conSegundaInvalida = (db, fn, opts) => runTransaction(db, (tx) => fn(new Proxy(tx, {
+      get: (t, k) => k === 'update'
+        ? (ref, data) => { if (String(ref.path).includes('sesiones_registro') && ++nReg === 2) data = { ...data, extra: 1 }; return t.update(ref, data); }
+        : (typeof t[k] === 'function' ? t[k].bind(t) : t[k]),
+    })), opts);
+    await assert.rejects(desactivar(FA, 'd10', { listarDispositivos: async () => [d1, d2], ejecutarTransaccion: conSegundaInvalida }), codigoDe('permiso_denegado'));
+    assert.equal((await verPac('d10')).status, 'activo');
+    assert.equal((await verReg(d1, s1)).status, 'pending'); assert.equal((await verReg(d2, s2)).status, 'pending');
+  });
+  it('desactivar: tx.get de un registro falla dentro de la transacción -> sin escrituras parciales', async () => {
+    const pid = generarPid(); await sembrarPaciente('d11', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    const getRoto = (db, fn, opts) => runTransaction(db, (tx) => fn(new Proxy(tx, {
+      get: (t, k) => k === 'get'
+        ? (ref) => (String(ref.path).includes('sesiones_registro') ? Promise.reject(fallo('unavailable')) : t.get(ref))
+        : (typeof t[k] === 'function' ? t[k].bind(t) : t[k]),
+    })), opts);
+    await assert.rejects(desactivar(FA, 'd11', { ejecutarTransaccion: getRoto }), codigoDe('red'));
+    assert.equal((await verPac('d11')).status, 'activo'); assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('desactivar sin conexión y con caché caliente: NO cambia nada (lecturas al servidor)', async () => {
+    const pid = generarPid(); await sembrarPaciente('d12', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await getDoc(doc(FA.db, 'pacientes', 'd12'));
+    await getDocs(query(collection(FA.db, 'dispositivos'), where('ownerUid', '==', FA.uid)));
+    await disableNetwork(FA.db);
+    try { await assert.rejects(desactivar(FA, 'd12', { tiempoMaxMs: 3000 }), codigoDe('red')); } finally { await enableNetwork(FA.db); }
+    assert.equal((await verPac('d12')).status, 'activo'); assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('desactivar: corte de red tras el commit -> resultadoDesconocido y el reintento no duplica ni pierde la cancelación', async () => {
+    const pid = generarPid(); await sembrarPaciente('d13', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    const rechazo = await desactivar(FA, 'd13', { ejecutarTransaccion: confirmaYFallaConUnavailable }).then(() => null, (e) => e);
+    assert.equal(rechazo?.codigo, 'red'); assert.equal(rechazo?.resultadoDesconocido, true);
+    const reg1 = await verReg(dev, sid); assert.equal(reg1.status, 'cancelled'); assert.equal((await verPac('d13')).status, 'inactivo');
+    const r = await desactivar(FA, 'd13');
+    assert.equal(r.yaInactivo, true);
+    assert.equal((await verReg(dev, sid)).finalizadaEn.toMillis(), reg1.finalizadaEn.toMillis(), 'no se reescribió');
+  });
+  it('desactivar: un paciente sin pid (legado) se desactiva igual', async () => {
+    const { pid: _p, alias: _a, aliasNum: _n, ...legado } = paciente('x');
+    await aDb.doc('pacientes/d14').set(legado);
+    const r = await desactivar(FA, 'd14');
+    assert.equal(r.yaInactivo, false); assert.equal((await verPac('d14')).status, 'inactivo');
+  });
+  it('desactivar -> NO se publica (servidor) -> reactivar -> se publica; lo cancelado sigue cancelado', async () => {
+    const pid = generarPid(); await sembrarPaciente('d15', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await desactivar(FA, 'd15');
+    await assert.rejects(FA.svc.publicarSesionEnDispositivo(dev, sesionDe(pid)), (e) => e.codigo === 'permiso_denegado' || e.code === 'permission-denied');
+    assert.equal((await verReg(dev, sid)).status, 'cancelled');
+    await updateDoc(doc(FA.db, 'pacientes', 'd15'), { status: 'activo', updatedAt: serverTimestamp() }); // reactivar (rama (c))
+    const pub = await FA.svc.publicarSesionEnDispositivo(dev, sesionDe(pid));
+    assert.equal((await verReg(dev, pub.sessionId)).status, 'pending');
+    assert.equal((await verReg(dev, sid)).status, 'cancelled', 'no se resucita');
+  });
+  it('desactivar -> archivar: un inactivo sigue siendo archivable', async () => {
+    const pid = generarPid(); await sembrarPaciente('d16', pid);
+    await desactivar(FA, 'd16');
+    const r = await archivar(FA, 'd16');
+    assert.equal(r.yaArchivado, false); assert.equal((await verPac('d16')).status, 'archivado');
+  });
+
   it('dispositivo revocado propio con pending: también se cancela (no queda viva)', async () => {
     const pid = generarPid(); await sembrarPaciente('p9', pid);
     const dev = await sembrarDisp('as-a', 'revocado'); const sid = await sembrarSesion(dev, 'as-a', pid);

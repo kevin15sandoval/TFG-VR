@@ -256,3 +256,45 @@ describe('compatibilidad con pacientes antiguos', () => {
     await ok(getDocs(collection(clin('clin-1'), 'pacientes')));
   });
 });
+
+// ======================================================================== transiciones de estado (Fase 5, D-1)
+describe('transiciones activo <-> inactivo: solo status (+updatedAt); la edición genérica no cambia el estado', () => {
+  const upd = (db, id, cambios) => updateDoc(pRef(db, id), { updatedAt: serverTimestamp(), ...cambios });
+  beforeEach(async () => { await seedPacConIndice('pac-1', 1); });
+
+  it('activo -> inactivo y de vuelta, tocando solo status y updatedAt: OK', async () => {
+    await ok(upd(clin('clin-1'), 'pac-1', { status: 'inactivo' }));
+    assert.equal((await leerDoc('pacientes/pac-1')).status, 'inactivo');
+    await ok(upd(clin('clin-2'), 'pac-1', { status: 'activo' }));
+    assert.equal((await leerDoc('pacientes/pac-1')).status, 'activo');
+  });
+  it('cambiar el estado JUNTO con otro campo (edición genérica): denegado', async () => {
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'inactivo', notes: 'cuelo otra edición' }));
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'inactivo', name: 'Otro' }));
+    assert.equal((await leerDoc('pacientes/pac-1')).status, 'activo');
+  });
+  it('edición normal sin cambiar el estado (aunque el cliente reenvíe status igual): OK', async () => {
+    await ok(upd(clin('clin-1'), 'pac-1', { notes: 'edición' }));
+    await ok(upd(clin('clin-1'), 'pac-1', { status: 'activo', notes: 'reenvía el mismo status' }));
+  });
+  it('estados fuera de contrato o con campos de archivado: denegado', async () => {
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'raro' }));
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'inactivo', archivadoEn: serverTimestamp(), archivadoPor: 'clin-1' }));
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'archivado' })); // archivar solo por su rama exacta (status+archivadoEn+archivadoPor)
+  });
+  it('un archivado no vuelve a ningún estado', async () => {
+    await seedPacConIndice('pac-9', 9, { status: 'archivado', archivadoEn: Timestamp.now(), archivadoPor: 'clin-1' });
+    await ko(upd(clin('clin-1'), 'pac-9', { status: 'activo' }));
+    await ko(upd(clin('clin-1'), 'pac-9', { status: 'inactivo' }));
+  });
+  it('sin rol, sin verificar, Quest o anónimo: no cambian el estado', async () => {
+    await ko(upd(clin('clin-nv', { verified: false }), 'pac-1', { status: 'inactivo' }));
+    await ko(upd(clin('sin-rol'), 'pac-1', { status: 'inactivo' }));
+    await ko(upd(gafa('gafa-1'), 'pac-1', { status: 'inactivo' }));
+    await ko(upd(anon(), 'pac-1', { status: 'inactivo' }));
+  });
+  it('la identidad sigue inmutable al cambiar el estado', async () => {
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'inactivo', pid: pidDe(5) }));
+    await ko(upd(clin('clin-1'), 'pac-1', { status: 'inactivo', alias: 'P-005' }));
+  });
+});
