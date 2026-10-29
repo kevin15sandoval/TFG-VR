@@ -87,6 +87,8 @@ Parar y limpiar: Ctrl+C en cada ventana (los datos del emulador se pierden al ce
 En la demostración, el paso 18 debe enseñarse como «pendiente de PR6», no como funcional.
 
 ## 5. Automatización sin instalar nada
+Dos scripts con el mismo conductor (`scripts/lib/cdp.mjs`): `visual-smoke.mjs` (recorrido funcional) y **`visual-responsive.mjs`** (diseño adaptable a 390, 768 y 1440 px: menú, foco, navegación, accesibilidad básica y contenido recortado). Se lanzan con `node scripts/<nombre>.mjs` en las mismas condiciones.
+
 `scripts/visual-smoke.mjs` conduce Chrome/Edge por el protocolo CDP con el `WebSocket` nativo de Node (sin Playwright ni dependencias nuevas; justificación: Playwright no está en el proyecto y se pidió no instalar). Con las 3 ventanas del §2 en marcha:
 ```powershell
 Set-Location C:\Users\USUARIO\Documents\k-tfg\TFG-VR\Plataforma_Clinica
@@ -108,3 +110,7 @@ Cubre: acceso (incluido credenciales erróneas), navegación a las 6 pantallas, 
 5. **Datos de demo:** en «Resultados» de las sesiones sembradas, Lado y Dificultad salen «—» porque el sembrado no los incluye; no es un defecto de la interfaz.
 
 **Limitaciones del conductor (no sustituye a una persona):** no valida jerarquía visual, textos ni accesibilidad fina. Los errores de consola esperados son el 400 del login erróneo intencionado y el favicon. Tras la primera carga navega dentro de la SPA (pushState): las recargas completas seguidas dejaban flujos de escucha de Firestore abiertos y el emulador dejaba de responder; se interpretó como artefacto del conductor y **no se ha demostrado** que la aplicación no pueda sufrirlo al recargar muchas veces.
+
+## 7. Corrección responsive (rama feat/023-ui-responsive)
+Tras el hallazgo 1 de §6: por debajo de `lg` (1024 px) la navegación es un menú plegable con barra superior (botón «Abrir menú» de 44 px, fondo, cierre con botón, fondo o Escape, foco gestionado, `aria-expanded`/`aria-controls`/`aria-current`); desde 1024 px la barra lateral fija es la de siempre. Los avisos van abajo y centrados (`role=status`), sin tapar «Añadir paciente». Se añadió el favicon (`public/favicon.svg`) y `grid-cols-1` base a 17 rejillas que se desbordaban. Los iconos de las tarjetas y la paginación tienen nombre accesible y 36 px táctiles en pantallas pequeñas.
+**Resultado:** `visual-responsive.mjs` **42 PASS · 0 FAIL**; `visual-smoke.mjs` **16 PASS · 0 FAIL · 1 NO_IMPLEMENTADO**. Antes de las correcciones: 36 PASS · 6 FAIL. No es una revisión humana: no juzga jerarquía visual ni accesibilidad fina (lectores de pantalla, contraste).
