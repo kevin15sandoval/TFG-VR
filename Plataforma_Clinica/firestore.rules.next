@@ -606,7 +606,8 @@ service cloud.firestore {
     }
 
     // Fase 5: el pid existe en el indice, apunta a un paciente real con ESE pid y ESE alias, y esta 'activo'.
-    // Lecturas: indice + paciente. MEDIDO en el emulador: get y getAfter del MISMO documento no suman accesos extra (14 publicaciones
+    // Lecturas: exists+get del indice y del paciente (4 accesos: exists y get del mismo documento cuentan POR SEPARADO; get y getAfter
+    // del mismo documento NO suman). MEDIDO en el emulador (14 publicaciones
     // por batch caben con la regla antigua y con la nueva); valido como alarma de regresion, no como garantia del servicio real.
     function pidPublicable(pid, alias) {
       return exists(idxRuta(pid))
