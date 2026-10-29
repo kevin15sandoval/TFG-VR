@@ -212,25 +212,14 @@ export async function seedIfEmpty(
 
 // ── SESIÓN ACTIVA (para Godot) ────────────────────────────────────────────────
 
-/** Escribe la config de sesión en Firestore para que Godot la lea al arrancar */
-export async function publishActiveSession(
-  config: SessionConfig,
-  patient: Patient,
-  sessionId: string
-) {
-  exigirPacienteActivo(patient); // un paciente archivado no recibe sesiones nuevas (PR5c-3c)
-  return setDoc(doc(db, COL_ACTIVE_SESSION, "current"), {
-    patientId:    patient.id,
-    patientName:  patient.name,
-    sessionId,
-    duration:     config.duration * 60,     // Godot usa segundos
-    difficulty:   config.difficulty,
-    therapySide:  config.therapySide,
-    sessionType:  config.sessionType,
-    gameId:       config.selectedGame,
-    status:       "pending",                // CRÍTICO: Hub solo detecta sesiones "pending"
-    publishedAt:  serverTimestamp(),
-  });
+/**
+ * RETIRADA (PR6 web). Escribía en sesion_activa/current de la raíz con patientName y el id interno de Firestore: incumple el
+ * contrato de privacidad (la Quest solo recibe pid + alias) y firestore.rules.next la deniega. Usar publicarSesionClinica
+ * (app/sessionPublish.ts), que publica por dispositivo con publicarSesionEnDispositivo. Se conserva el nombre para no romper
+ * importaciones históricas, pero lanza siempre.
+ */
+export async function publishActiveSession(_config?: SessionConfig, _patient?: Patient, _sessionId?: string): Promise<never> {
+  throw new Error("publishActiveSession está retirada: usa publicarSesionClinica (app/sessionPublish.ts).");
 }
 
 /** Elimina la sesión activa (al cancelar o terminar) */

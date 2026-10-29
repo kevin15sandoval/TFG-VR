@@ -84,11 +84,36 @@ await paso('Dispositivos: vincular la Quest sintética con el código PRUEBAS2',
   await foto('18-vincular-formulario'); await pulsar('vincular'); await dormir(2500); await foto('19-vinculada');
   return /Quest demo/.test(await texto());
 });
-await paso('Publicar sesión desde la interfaz (flujo de PR6)', async () => {
-  // El flujo de la interfaz usa publishActiveSession (ruta antigua sesion_activa/current en la raíz, con patientName).
-  // firestore.rules.next la DENIEGA por defecto y publicarSesionEnDispositivo aún no está conectado a la UI.
-  await ir('/nueva-sesion'); await foto('20-nueva-sesion');
-  return 'NO_IMPLEMENTADO';
+// ---- publicación real (PR6 web): paciente activo -> juego -> parámetros -> Quest vinculada -> publicar -> cancelar
+const FS = process.env.FIRESTORE_EMULATOR_HOST;
+const registrosFs = async () => {
+  if (!FS || !/^127\.0\.0\.1:\d+$/.test(FS)) throw new Error('FIRESTORE_EMULATOR_HOST no es un emulador local');
+  const r = await fetch(`http://${FS}/v1/projects/demo-tfg-vr/databases/(default)/documents:runQuery`, { method: 'POST', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' }, body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'sesiones_registro', allDescendants: true }] } }) });
+  return (await r.json()).filter((x) => x.document).map((x) => ({ ruta: x.document.name, campos: Object.fromEntries(Object.entries(x.document.fields).map(([k, v]) => [k, Object.values(v)[0]])) }));
+};
+await ir('/nueva-sesion');
+await paso('Publicar: asistente paciente -> juego -> parámetros -> pantalla de conexión', async () => {
+  await pulsar('PACIENTE-SINTETICO-1'); await dormir(300); await pulsar('siguiente'); await dormir(500);
+  await ev(`document.querySelector('button.text-left.p-5')?.click()`); await dormir(300); await pulsar('siguiente'); await dormir(600);
+  await foto('20-nueva-sesion-parametros'); await pulsar('iniciar vr'); await dormir(1500); await foto('20b-conectar');
+  return /Quest de destino/.test(await texto()) && /Quest demo/.test(await texto());
+});
+await paso('Publicar: la Quest vinculada se elige sola y el botón Enviar está activo', async () => ev(`(() => { const r = document.querySelector('[role=radio][aria-checked=true]'); const b = [...document.querySelectorAll('button')].find((x) => /enviar sesión/i.test(x.textContent)); return !!r && !!b && !b.disabled; })()`));
+await paso('Publicar: enviar -> «Esperando a la Quest» y UN registro pending en la Quest', async () => {
+  await pulsar('enviar sesión'); await dormir(3500); await foto('20c-esperando');
+  const reg = (await registrosFs()).filter((x) => x.campos.status === 'pending');
+  return /Esperando a la Quest/.test(await texto()) && reg.length === 1;
+});
+await paso('Publicar: la Quest recibe el pid opaco y el alias, sin nombre ni id interno, y nada en la ruta antigua', async () => {
+  const [r] = (await registrosFs()).filter((x) => x.campos.status === 'pending');
+  const c = r.campos; const todo = JSON.stringify(c);
+  const antigua = await fetch(`http://${FS}/v1/projects/demo-tfg-vr/databases/(default)/documents/sesion_activa/current`, { headers: { authorization: 'Bearer owner' } });
+  return c.patientId === 'DemoVisualPid_0000001A' && /^P-\d{3,6}$/.test(c.patientAlias) && !/PACIENTE-SINTETICO|paciente-sintetico-1|patientName/.test(todo) && c.duration === '300' && antigua.status === 404;
+});
+await paso('Publicar: cancelar la sesión pendiente -> «La sesión se canceló» y registro cancelled', async () => {
+  await pulsar('cancelar sesión'); await dormir(2500); await foto('20d-cancelada');
+  const [r] = await registrosFs();
+  return /La sesión se canceló/.test(await texto()) && r.campos.status === 'cancelled';
 });
 await ir('/historial');
 await paso('Historial: aparecen los 2 resultados sintéticos de Gemas', async () => { await dormir(1000); await foto('21-historial'); return /P-001|PACIENTE-SINTETICO-1/.test(await texto()); });

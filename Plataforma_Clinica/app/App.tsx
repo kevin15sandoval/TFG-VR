@@ -3066,6 +3066,7 @@ export default function App({ user }: { user: FirebaseUser }) {
             config={lastConfig}
             patients={patients}
             onBack={() => setScreen("new-session")}
+            onGoDevices={() => navigate("devices")}
             onSessionSent={(sessionId) => {
               // Godot guarda la sesión en el campo `sessionId` (no como id de documento).
               setResultsTarget({ target: { kind: "sessionId", value: sessionId }, expectedPatientId: lastConfig.patientId || null, expectResult: true });

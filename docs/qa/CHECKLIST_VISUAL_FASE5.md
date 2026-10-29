@@ -78,13 +78,13 @@ Parar y limpiar: Ctrl+C en cada ventana (los datos del emulador se pierden al ce
 | Identidad pseudónima P-NNN + pid + índice | **Implementado y probado en emulador** | `patient-identity.test.mjs`, `pid-index.rules-next.test.mjs` |
 | Vincular / renombrar / revocar Quest | **Implementado y probado en emulador** con una Quest *simulada* | `devices*.test.mjs` |
 | Historial y resultados | **Implementado**; se alimenta de `sesiones` en Firestore (en la demo, sembrados) | `session-view`, `resultsView` |
-| **Publicar sesión a la Quest desde la interfaz** | **NO IMPLEMENTADO (PR6 web).** La pantalla «Conectar dispositivo» llama a `publishActiveSession` (ruta antigua `sesion_activa/current` en la raíz, con `patientName` y el id interno de Firestore). Con `firestore.rules.next` esa ruta está **denegada** y, además, incumple el contrato de privacidad (la Quest debe recibir solo el pid). El servicio nuevo `publicarSesionEnDispositivo` existe y está probado, pero **no está conectado a la UI** | `db.ts` `publishActiveSession`; `ConnectDevicePage.tsx` |
+| **Publicar sesión a la Quest desde la interfaz** | **Implementado (PR6 web) y probado en emulador con una Quest SIMULADA**: «Conectar dispositivo» usa `publicarSesionClinica` → `publicarSesionEnDispositivo` (pid opaco + alias, Quest vinculada elegida, seguimiento del registro, cancelar pendiente). El camino antiguo `publishActiveSession` está **retirado** (lanza). **Pendiente:** que una Quest real (Codex) acepte la sesión, juegue y devuelva resultados; `heightMode` no se envía (no está en el contrato) | `session-flow.test.mjs` 15/15; `visual-smoke.mjs` pasos «Publicar» |
 | Ejecución en Quest 3 y métricas reales | **NO probado** (Godot lo desarrolla Codex) | — |
 | Aislamiento por clínica (D1) | **NO implementado**: cualquier clínico ve a todos los pacientes | `CONTRATO_WEB_QUEST.md` |
 | Reglas desplegadas / Firebase real | **NO**: solo emulador | — |
 | Backfill del índice | Script listo y probado en emulador; **sin ejecutar** | `backfill-pacientes-por-pid.mjs` |
 
-En la demostración, el paso 18 debe enseñarse como «pendiente de PR6», no como funcional.
+En la demostración, el paso 18 funciona **hasta el registro en Firestore** (la Quest es simulada): no hay juego real hasta que Codex complete el lado Godot.
 
 ## 5. Automatización sin instalar nada
 Dos scripts con el mismo conductor (`scripts/lib/cdp.mjs`): `visual-smoke.mjs` (recorrido funcional) y **`visual-responsive.mjs`** (diseño adaptable a 390, 768 y 1440 px: menú, foco, navegación, accesibilidad básica y contenido recortado). Se lanzan con `node scripts/<nombre>.mjs` en las mismas condiciones.
