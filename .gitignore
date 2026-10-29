@@ -24,3 +24,6 @@ Plataforma_Clinica/*-adminsdk-*.json
 
 # ── Editor ────────────────────────────────────────────────────────────────────
 .vscode/
+
+# Salida de la validación visual (capturas)
+Plataforma_Clinica/.visual-out/
