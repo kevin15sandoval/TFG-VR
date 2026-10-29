@@ -287,6 +287,45 @@ describe('PR5c-3c archivado + cancelación atómica de sesiones pendientes propi
     assert.equal((await verReg(dev, sid)).status, 'pending');
   });
 
+  it('fallo cerrado: limite_dispositivos con lista inyectada de 11 -> error tipado y NADA escrito', async () => {
+    const pid = generarPid(); await sembrarPaciente('f5', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await assert.rejects(
+      archivar(FA, 'f5', { listarDispositivos: async () => Array.from({ length: 11 }, (_, i) => `d${i}`) }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'limite_dispositivos');
+    assert.equal((await verPac('f5')).status, 'activo');
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+  it('ya archivado en la lectura previa: yaArchivado sin listar dispositivos ni escribir', async () => {
+    const pid = generarPid(); await sembrarPaciente('f6', pid, { status: 'archivado' });
+    let listado = false;
+    const r = await archivar(FA, 'f6', { listarDispositivos: async () => { listado = true; return []; } });
+    assert.equal(r.yaArchivado, true);
+    assert.equal(listado, false);
+  });
+  it('current con sessionId invalido o registro de OTRO paciente: se ignoran y se archiva', async () => {
+    const pid = generarPid(), otro = generarPid(); await sembrarPaciente('f7', pid);
+    const dev = await sembrarDisp('as-a'); const sidAjena = await sembrarSesion(dev, 'as-a', otro);
+    const r = await archivar(FA, 'f7', { listarDispositivos: async () => [dev] });
+    assert.equal(r.yaArchivado, false);
+    assert.deepEqual(r.sesionesCanceladas, []);
+    assert.equal((await verPac('f7')).status, 'archivado');
+    assert.equal((await verReg(dev, sidAjena)).status, 'pending');
+    await aDb.doc(curPath(dev)).set({ sessionId: 'no-valido' });
+    await sembrarPaciente('f7b', generarPid());
+    // pid distinto del registro y buzón invalido: archiva igual
+    const r2 = await archivar(FA, 'f7b', { listarDispositivos: async () => [dev] });
+    assert.equal(r2.yaArchivado, false);
+  });
+  it('estado desconocido con pid: estado_no_archivable y no se cancela nada', async () => {
+    const pid = generarPid(); await sembrarPaciente('f8', pid, { status: 'raro' });
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    await assert.rejects(
+      archivar(FA, 'f8', { listarDispositivos: async () => [dev] }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'estado_no_archivable');
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+
   it('dispositivo revocado propio con pending: también se cancela (no queda viva)', async () => {
     const pid = generarPid(); await sembrarPaciente('p9', pid);
     const dev = await sembrarDisp('as-a', 'revocado'); const sid = await sembrarSesion(dev, 'as-a', pid);
