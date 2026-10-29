@@ -11,6 +11,7 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
 import {
   getFirestore, connectFirestoreEmulator, doc, updateDoc, writeBatch, runTransaction, serverTimestamp, Timestamp,
+  getDoc, getDocs, collection, query, where, disableNetwork, enableNetwork,
 } from 'firebase/firestore';
 import { initializeApp as adminInit, deleteApp as adminDelete } from 'firebase-admin/app';
 import { getAuth as adminAuth } from 'firebase-admin/auth';
@@ -323,6 +324,55 @@ describe('PR5c-3c archivado + cancelación atómica de sesiones pendientes propi
     await assert.rejects(
       archivar(FA, 'f8', { listarDispositivos: async () => [dev] }),
       (e) => e instanceof A.ErrorArchivado && e.codigo === 'estado_no_archivable');
+    assert.equal((await verReg(dev, sid)).status, 'pending');
+  });
+
+  it('QA fase 4 (a): tx.get de sesiones_registro falla dentro de la transaccion -> error y NINGUNA escritura parcial', async () => {
+    const pid = generarPid(); await sembrarPaciente('q1', pid);
+    const d1 = await sembrarDisp('as-a'); const s1 = await sembrarSesion(d1, 'as-a', pid);
+    const d2 = await sembrarDisp('as-a'); const s2 = await sembrarSesion(d2, 'as-a', pid);
+    const conGetRoto = (db, fn, opts) => runTransaction(db, (tx) => fn(new Proxy(tx, {
+      get: (t, k) => k === 'get'
+        ? (ref) => (String(ref.path).includes('sesiones_registro') ? Promise.reject(fallo('unavailable')) : t.get(ref))
+        : (typeof t[k] === 'function' ? t[k].bind(t) : t[k]),
+    })), opts);
+    await assert.rejects(
+      archivar(FA, 'q1', { listarDispositivos: async () => [d1, d2], ejecutarTransaccion: conGetRoto }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'red');
+    assert.equal((await verPac('q1')).status, 'activo');
+    assert.equal((await verReg(d1, s1)).status, 'pending');
+    assert.equal((await verReg(d2, s2)).status, 'pending');
+  });
+  it('QA fase 4 (b): las reglas deniegan UNA cancelacion (la segunda) -> se revierte TODO: ninguna cancelada y paciente activo', async () => {
+    const pid = generarPid(); await sembrarPaciente('q2', pid);
+    const d1 = await sembrarDisp('as-a'); const s1 = await sembrarSesion(d1, 'as-a', pid);
+    const d2 = await sembrarDisp('as-a'); const s2 = await sembrarSesion(d2, 'as-a', pid);
+    let nReg = 0;
+    // La 2ª cancelacion lleva un campo extra: las reglas exigen claves exactas -> permission-denied en el commit.
+    const conSegundaInvalida = (db, fn, opts) => runTransaction(db, (tx) => fn(new Proxy(tx, {
+      get: (t, k) => k === 'update'
+        ? (ref, data) => { const esReg = String(ref.path).includes('sesiones_registro'); if (esReg && ++nReg === 2) data = { ...data, extra: 1 }; return t.update(ref, data); }
+        : (typeof t[k] === 'function' ? t[k].bind(t) : t[k]),
+    })), opts);
+    await assert.rejects(
+      archivar(FA, 'q2', { listarDispositivos: async () => [d1, d2], ejecutarTransaccion: conSegundaInvalida }),
+      (e) => e instanceof A.ErrorArchivado && e.codigo === 'permiso_denegado');
+    assert.ok(nReg >= 2, 'se intento la segunda cancelacion');
+    assert.equal((await verPac('q2')).status, 'activo');
+    assert.equal((await verReg(d1, s1)).status, 'pending');
+    assert.equal((await verReg(d2, s2)).status, 'pending');
+  });
+  it('QA fase 4 (c): sin conexion y con cache caliente NO se archiva (lecturas al servidor)', async () => {
+    const pid = generarPid(); await sembrarPaciente('q3', pid);
+    const dev = await sembrarDisp('as-a'); const sid = await sembrarSesion(dev, 'as-a', pid);
+    // Cache caliente: el paciente y la lista de dispositivos propios quedan en la cache del SDK.
+    assert.equal((await getDoc(doc(FA.db, 'pacientes', 'q3'))).data().status, 'activo');
+    assert.ok((await getDocs(query(collection(FA.db, 'dispositivos'), where('ownerUid', '==', FA.uid)))).size >= 1);
+    await disableNetwork(FA.db);
+    try {
+      await assert.rejects(archivar(FA, 'q3', { tiempoMaxMs: 3000 }), (e) => e instanceof A.ErrorArchivado && e.codigo === 'red');
+    } finally { await enableNetwork(FA.db); }
+    assert.equal((await verPac('q3')).status, 'activo');
     assert.equal((await verReg(dev, sid)).status, 'pending');
   });
 
