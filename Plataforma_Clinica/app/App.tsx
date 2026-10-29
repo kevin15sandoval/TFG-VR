@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, Users, PlayCircle, Gamepad2, History,
@@ -8,7 +8,7 @@ import {
   Calendar, Download, Filter, Target, Trophy, User,
   BarChart3, Gem, ArrowLeft, Zap, Layers, Crosshair,
   Pencil, Trash2, Archive, X, Save, Bell, Monitor, Lock, ChevronDown,
-  Loader2, LogOut,
+  Loader2, LogOut, Menu,
 } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { logout } from "./auth";
@@ -638,12 +638,28 @@ const NAV = [
   { id: "settings", label: "Configuración", Icon: Settings },
 ] as const;
 
-function Sidebar({ current, onNavigate, activeCount, user, onLogout }: {
+// Navegación principal. A partir de `lg` (1024 px) es la barra lateral fija de siempre; por debajo es un menú plegable
+// (fuera de pantalla e invisible para el teclado mientras está cerrado) con fondo, cierre con Escape y foco gestionado.
+function Sidebar({ current, onNavigate, activeCount, user, onLogout, open, onClose }: {
   current: Screen; onNavigate: (s: Screen) => void;
   activeCount: number; user: FirebaseUser; onLogout: () => void;
+  open: boolean; onClose: () => void;
 }) {
+  const cerrar = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (open) cerrar.current?.focus(); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const alTeclear = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  }, [open, onClose]);
   return (
-    <aside className="w-64 flex-shrink-0 bg-[#0C1B3A] flex flex-col min-h-screen">
+    <>
+    {open && <div data-testid="menu-fondo" className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={onClose} aria-hidden="true" />}
+    <aside id="menu-principal" aria-label="Navegación principal" data-abierto={open ? "true" : "false"}
+      className={cx("fixed inset-y-0 left-0 z-40 w-64 max-w-[85vw] overflow-y-auto bg-[#0C1B3A] flex flex-col transition-transform duration-200",
+        "lg:static lg:z-auto lg:max-w-none lg:flex-shrink-0 lg:min-h-screen lg:translate-x-0 lg:visible",
+        open ? "translate-x-0 visible" : "-translate-x-full invisible")}>
       <div className="px-5 py-5 border-b border-white/10">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/25 flex items-center justify-center flex-shrink-0">
@@ -653,14 +669,18 @@ function Sidebar({ current, onNavigate, activeCount, user, onLogout }: {
             <div className="text-white font-bold text-[15px] leading-tight">NeuroVR Rehab</div>
             <div className="text-slate-500 text-[11px] leading-tight font-medium tracking-wide">Plataforma clínica</div>
           </div>
+          <button ref={cerrar} type="button" onClick={onClose} aria-label="Cerrar menú"
+            className="ml-auto lg:hidden w-10 h-10 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
+            <X size={18} />
+          </button>
         </div>
       </div>
-      <nav className="flex-1 px-3 py-4 space-y-0.5">
+      <nav aria-label="Secciones" className="flex-1 px-3 py-4 space-y-0.5">
         {NAV.map(({ id, label, Icon }) => {
           const active = current === id || (id === "patients" && current === "patient-profile");
           return (
-            <button key={id} onClick={() => onNavigate(id as Screen)}
-              className={cx("w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 text-left cursor-pointer",
+            <button key={id} onClick={() => onNavigate(id as Screen)} aria-current={active ? "page" : undefined}
+              className={cx("w-full min-h-[44px] flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 font-medium transition-all duration-150 text-left cursor-pointer",
                 active ? "bg-blue-600 text-white shadow-lg shadow-blue-900/40" : "text-slate-400 hover:text-white hover:bg-white/10")}>
               <Icon size={17} className="flex-shrink-0" />
               {label}
@@ -692,6 +712,7 @@ function Sidebar({ current, onNavigate, activeCount, user, onLogout }: {
         </div>
       </div>
     </aside>
+    </>
   );
 }
 
@@ -744,21 +765,21 @@ function Paginacion({ page, pageSize, totalPages, total, changeSize, changePage 
         <span>por página · <strong>{from}–{to}</strong> de <strong>{total}</strong></span>
       </div>
       <div className="flex items-center gap-1">
-        <button onClick={() => changePage(page - 1)} disabled={page === 1}
-          className="w-7 h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
+        <button onClick={() => changePage(page - 1)} disabled={page === 1} aria-label="Página anterior"
+          className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
           <ArrowLeft size={12} />
         </button>
         {pages.map((p, i) =>
           p === "…"
             ? <span key={`e${i}`} className="w-7 h-7 flex items-center justify-center text-xs text-slate-400">…</span>
-            : <button key={p} onClick={() => changePage(p as number)}
-                className={cx("w-7 h-7 rounded-lg text-xs font-semibold border transition-colors cursor-pointer",
+            : <button key={p} onClick={() => changePage(p as number)} aria-label={`Página ${p}`} aria-current={page === p ? "page" : undefined}
+                className={cx("w-9 h-9 lg:w-7 lg:h-7 rounded-lg text-xs font-semibold border transition-colors cursor-pointer",
                   page === p ? "bg-blue-600 border-blue-600 text-white" : "border-slate-200 text-slate-600 hover:bg-slate-50")}>
                 {p}
               </button>
         )}
-        <button onClick={() => changePage(page + 1)} disabled={page === totalPages}
-          className="w-7 h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
+        <button onClick={() => changePage(page + 1)} disabled={page === totalPages} aria-label="Página siguiente"
+          className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
           <ArrowRight size={12} />
         </button>
       </div>
@@ -816,7 +837,7 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
           </Card>
         ))}
       </div>
-      <div className="grid lg:grid-cols-5 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="lg:col-span-2">
           <Card>
             <div className="px-5 py-4 border-b border-slate-50 flex items-center justify-between">
@@ -956,7 +977,7 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
       {filtered.length === 0 && (
         <div className="text-center py-16 text-slate-400"><Users size={36} className="mx-auto mb-3 opacity-30" /><p className="text-sm">No se encontraron pacientes</p></div>
       )}
-      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {pag.paged.map(p => (
           <Card key={p.id} className="p-5 hover:shadow-md transition-shadow duration-200">
             <div className="flex items-start gap-3 mb-4 cursor-pointer" onClick={() => onViewProfile(p)}>
@@ -971,11 +992,11 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
                 </div>
               </div>
               <div className="flex gap-1">
-                <button onClick={sinPropagar(() => setEditTarget(p))} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
+                <button onClick={sinPropagar(() => setEditTarget(p))} aria-label={`Editar a ${p.name}`} title="Editar paciente" className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
                 {p.status === "inactivo"
-                  ? <button onClick={sinPropagar(() => onReactivate(p.id))} title="Reactivar paciente" className="w-7 h-7 rounded-lg hover:bg-emerald-50 text-slate-400 hover:text-emerald-600 flex items-center justify-center cursor-pointer transition-colors"><RotateCcw size={13} /></button>
-                  : <button onClick={sinPropagar(() => setDeactivateTarget(p))} title="Desactivar paciente" className="w-7 h-7 rounded-lg hover:bg-amber-50 text-slate-400 hover:text-amber-600 flex items-center justify-center cursor-pointer transition-colors"><Lock size={13} /></button>}
-                <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={pacienteArchivado(p)} title={pacienteArchivado(p) ? "El paciente ya está archivado" : "Archivar paciente"} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
+                  ? <button onClick={sinPropagar(() => onReactivate(p.id))} title="Reactivar paciente" aria-label={`Reactivar a ${p.name}`} className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-emerald-50 text-slate-400 hover:text-emerald-600 flex items-center justify-center cursor-pointer transition-colors"><RotateCcw size={13} /></button>
+                  : <button onClick={sinPropagar(() => setDeactivateTarget(p))} title="Desactivar paciente" aria-label={`Desactivar a ${p.name}`} className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-amber-50 text-slate-400 hover:text-amber-600 flex items-center justify-center cursor-pointer transition-colors"><Lock size={13} /></button>}
+                <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={pacienteArchivado(p)} title={pacienteArchivado(p) ? "El paciente ya está archivado" : "Archivar paciente"} aria-label={`Archivar a ${p.name}`} className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs mb-4">
@@ -1021,7 +1042,7 @@ function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, on
             {showArchived ? "Ocultar" : "Mostrar"} pacientes archivados ({archivedPatients.length})
           </button>
           {showArchived && (
-            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">
               {archivedPatients.map(p => (
                 <Card key={p.id} className="p-4 bg-slate-50">
                   <div className="font-bold text-slate-700 text-sm">{p.name}</div>
@@ -1070,15 +1091,15 @@ function StepIndicator({ step }: { step: number }) {
       {labels.map((label, i) => {
         const n = i + 1; const done = step > n; const active = step === n;
         return (
-          <div key={label} className="flex items-center">
+          <div key={label} className="flex items-center" aria-current={active ? "step" : undefined}>
             <div className="flex items-center gap-2">
               <div className={cx("w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all",
                 done ? "bg-emerald-500 text-white" : active ? "bg-blue-600 text-white shadow-md shadow-blue-200" : "bg-slate-100 text-slate-400")}>
                 {done ? <CheckCircle size={14} /> : n}
               </div>
-              <span className={cx("text-sm font-medium", active ? "text-slate-800" : done ? "text-emerald-600" : "text-slate-400")}>{label}</span>
+              <span className={cx("text-sm font-medium", active ? "text-slate-800" : done ? "text-emerald-600" : "text-slate-400", !active && "hidden sm:inline")}>{label}</span>
             </div>
-            {i < labels.length - 1 && <div className={cx("mx-3 h-px w-12", done ? "bg-emerald-400" : "bg-slate-200")} />}
+            {i < labels.length - 1 && <div className={cx("mx-2 sm:mx-3 h-px w-6 sm:w-12", done ? "bg-emerald-400" : "bg-slate-200")} />}
           </div>
         );
       })}
@@ -1138,7 +1159,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
             <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar paciente por nombre o diagnóstico..."
               className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all" />
           </div>
-          <div className="grid md:grid-cols-2 gap-3 mb-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
             {pagPat.paged.map(p => (
               <button key={p.id} onClick={() => { setSelectedPatient(p); set("patientId", p.id); set("therapySide", p.affectedSide); }}
                 className={cx("flex items-center gap-3 p-4 rounded-xl border-2 text-left transition-all cursor-pointer",
@@ -1182,7 +1203,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
             </div>
           )}
           <p className="text-sm text-slate-500 mb-4">Selecciona el ejercicio. Se indica la última vez que jugó este paciente.</p>
-          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4 mb-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mb-6">
             {MINIGAMES.map(g => {
               const lastPlayed = lastPlayedMap[g.id];
               const isSelected = config.selectedGame === g.id;
@@ -1219,7 +1240,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
       )}
 
       {step === 3 && (
-        <div className="grid lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-4">
             {(() => {
               // Obtener configuración del juego seleccionado
@@ -1546,7 +1567,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
         </button>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Columna izquierda: KPIs y configuración */}
         <div className="space-y-6">
           {/* KPIs principales */}
@@ -1683,7 +1704,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-cyan-800 mb-4 flex items-center gap-2">
                   <Eye size={16} className="text-cyan-600" /> Análisis de Negligencia Espacial
                 </h3>
-                <div className="grid md:grid-cols-3 gap-4 mb-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                   <div className="bg-white rounded-xl p-4 text-center border-2 border-cyan-100">
                     <div className="text-3xl font-black text-cyan-600 mb-1">{session.left_side_targets || 0}</div>
                     <div className="text-xs font-semibold text-slate-500 uppercase">Targets Izquierda</div>
@@ -1721,7 +1742,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
                   <Activity size={14} className="text-violet-500" /> Rango de Movimiento Cervical (ROM)
                 </h3>
-                <div className="grid md:grid-cols-2 gap-4 mb-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                   <div className="space-y-3">
                     <div className="bg-violet-50 rounded-xl p-4">
                       <div className="flex items-center justify-between mb-2">
@@ -1784,7 +1805,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
                   <Award size={14} className="text-blue-500" /> Scores Clínicos Funcionales
                 </h3>
-                <div className="grid md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {[
                     { label: "Conciencia Espacial", value: session.spatial_awareness || 0, color: "blue" },
                     { label: "Orientación", value: session.orientation || 0, color: "violet" },
@@ -1828,7 +1849,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
                   <BarChart3 size={14} className="text-cyan-500" /> Métricas del Ejercicio
                 </h3>
-                <div className="grid md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-slate-50 rounded-xl p-4">
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-slate-500">Targets Completados</span>
@@ -2029,7 +2050,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Columna izquierda */}
         <div className="space-y-6">
           {/* Músculos trabajados */}
@@ -2098,7 +2119,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
             <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
               <Move size={14} className="text-blue-500" /> Movimientos Trabajados
             </h3>
-            <div className="grid md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <h4 className="text-xs font-semibold text-blue-600 mb-2 uppercase tracking-wide">Movimientos Primarios</h4>
                 <ul className="space-y-1.5">
@@ -2129,7 +2150,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
             <h3 className="text-sm font-bold text-emerald-800 mb-3 flex items-center gap-2">
               <Award size={14} className="text-emerald-600" /> Beneficios Terapéuticos
             </h3>
-            <ul className="grid md:grid-cols-2 gap-2">
+            <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {spec.therapeuticBenefits.map((benefit: string, idx: number) => (
                 <li key={idx} className="text-sm text-emerald-700 flex items-start gap-2">
                   <CheckCircle size={14} className="text-emerald-600 mt-0.5 flex-shrink-0" />
@@ -2144,7 +2165,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
             <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
               <TrendingUp size={14} className="text-violet-500" /> Criterios de Progresión
             </h3>
-            <div className="grid md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {[
                 { level: "Principiante", criteria: spec.progressionCriteria.beginner, color: "bg-green-50 border-green-200 text-green-700" },
                 { level: "Intermedio", criteria: spec.progressionCriteria.intermediate, color: "bg-amber-50 border-amber-200 text-amber-700" },
@@ -2286,7 +2307,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
       </div>
 
       {/* Ficha principal con datos dinámicos */}
-      <div className="grid lg:grid-cols-3 gap-5 mb-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
         <Card className="lg:col-span-2 p-6">
           <div className="flex items-start gap-5">
             <AvatarIcon initials={patient.initials} colorIdx={patient.colorIdx} size="lg" />
@@ -2452,7 +2473,7 @@ function MinigamesScreen({ onStartSession, onViewSpec }: {
           <Plus size={15} /> Nueva sesión
         </button>
       </div>
-      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {MINIGAMES.map(g => {
           const hasSpec = GAME_SPECIFICATIONS[g.id];
           return (
@@ -2802,6 +2823,15 @@ export default function App({ user }: { user: FirebaseUser }) {
   // Sesión que muestra ResultsPage (solo lectura). expectResult: se llega desde el envío a las gafas.
   const [resultsTarget, setResultsTarget] = useState<{ target: ResultsTarget; expectedPatientId: string | null; expectResult: boolean } | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const botonMenu = useRef<HTMLButtonElement>(null);
+  const menuEstabaAbierto = useRef(false);
+  const cerrarMenu = useCallback(() => setMenuOpen(false), []);
+  // Al cerrar el menú el foco vuelve al botón que lo abrió (teclado y lectores de pantalla).
+  useEffect(() => {
+    if (menuEstabaAbierto.current && !menuOpen) botonMenu.current?.focus();
+    menuEstabaAbierto.current = menuOpen;
+  }, [menuOpen]);
   const [profilePatient, setProfilePatient] = useState<Patient | null>(null);
   const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(null);
   const [selectedGameSpec, setSelectedGameSpec] = useState<string | null>(null);
@@ -2990,15 +3020,27 @@ export default function App({ user }: { user: FirebaseUser }) {
 
   return (
     <div className="flex min-h-screen font-[Plus_Jakarta_Sans,system-ui,sans-serif] bg-[#EEF2F7]">
-      <Sidebar current={screen} onNavigate={navigate} activeCount={activeCount} user={user} onLogout={logout} />
+      <Sidebar current={screen} onNavigate={(s) => { setMenuOpen(false); navigate(s); }} activeCount={activeCount} user={user} onLogout={logout}
+        open={menuOpen} onClose={cerrarMenu} />
 
-      <main className="flex-1 overflow-y-auto min-h-screen relative">
-        {/* Toast */}
-        {toast && (
-          <div className={cx("fixed top-4 right-4 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg flex items-center gap-2 transition-all", toast.type === "success" ? "bg-emerald-500 text-white" : "bg-rose-500 text-white")}>
-            {toast.type === "success" ? <CheckCircle size={15} /> : <X size={15} />} {toast.msg}
-          </div>
-        )}
+      <main className="flex-1 min-w-0 overflow-y-auto min-h-screen relative">
+        {/* Barra superior solo en pantallas pequeñas: abre el menú */}
+        <header className="lg:hidden flex items-center gap-3 px-4 h-14 bg-[#0C1B3A] text-white">
+          <button ref={botonMenu} type="button" onClick={() => setMenuOpen(true)} aria-label="Abrir menú" aria-expanded={menuOpen} aria-controls="menu-principal"
+            className="w-11 h-11 -ml-2 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
+            <Menu size={22} />
+          </button>
+          <Brain className="w-5 h-5 text-blue-400" />
+          <span className="font-bold text-[15px]">NeuroVR Rehab</span>
+        </header>
+        {/* Aviso: abajo y centrado, para no tapar los botones de acción de la cabecera; se anuncia a lectores de pantalla */}
+        <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 inset-x-0 z-50 flex justify-center px-4">
+          {toast && (
+            <div className={cx("max-w-full px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg flex items-center gap-2", toast.type === "success" ? "bg-emerald-600 text-white" : "bg-rose-600 text-white")}>
+              {toast.type === "success" ? <CheckCircle size={15} className="flex-shrink-0" /> : <X size={15} className="flex-shrink-0" />} <span>{toast.msg}</span>
+            </div>
+          )}
+        </div>
 
         {screen === "dashboard" && (
           <DashboardScreen patients={activePatients} sessions={sessions}
