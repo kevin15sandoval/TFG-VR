@@ -33,7 +33,7 @@ La Quest **no lee** `pacientes` ni `pacientesPorPid`. El índice es invisible pa
 
 ## 3. Índice `pacientesPorPid/{pid}` (web)
 
-`{ pacienteId: string, creadoEn: timestamp }`. El `pid` es el id del documento (unicidad). Inmutable. Se crea en el mismo commit que la asignación de identidad. Lectura: solo clínicos; `list` denegado. **Global**: aislamiento por clínica (D1) pendiente → solo datos sintéticos. Pacientes con `pid` anterior al índice: bloqueados al publicar hasta el backfill con Admin SDK [PEND, no ejecutado].
+`{ pacienteId: string, creadoEn: timestamp }`. El `pid` es el id del documento (unicidad). Inmutable. Se crea en el mismo commit que la asignación de identidad. Lectura: solo clínicos; `list` denegado. **Global**: aislamiento por clínica (D1) pendiente → solo datos sintéticos. Pacientes con `pid` anterior al índice: bloqueados al publicar hasta el backfill con Admin SDK. El script `scripts/backfill-pacientes-por-pid.mjs` está **[I][P] en emulador** (dry-run por defecto, solo emulador local, sin sobrescribir); **[PEND] no se ha ejecutado contra ningún Firebase** ni sobre datos reales.
 
 ## 4. Propuesta D-3 — impedir inicios indebidos sin confundir el 403 con «vínculo perdido» [NO APLICADO]
 
@@ -56,11 +56,11 @@ La Quest **no lee** `pacientes` ni `pacientesPorPid`. El índice es invisible pa
 - [PEND] Decisión de Codex sobre la Opción B (§4).
 - [PEND] Despliegue de `firestore.rules.next`: **no desplegada**. Las reglas activas no son la prueba de compatibilidad de PR6.
 - [PEND] D1 (aislamiento por clínica): cambiará la ruta del índice a `clinicas/{id}/pacientesPorPid/{pid}` y las reglas de lectura. No afecta a la Quest.
-- [PEND] Backfill del índice (Admin SDK, idempotente, `--dry-run` por defecto): no implementado ni ejecutado.
+- [PEND] Ejecución del backfill: el script está implementado y probado con datos sintéticos en emulador; **sin ejecutar** en ningún proyecto Firebase (requiere nueva autorización del autor).
 - [PEND] Pruebas en Quest 3 física: nada de este contrato está probado en dispositivo.
 
 - [PEND] Interfaz web (botones Desactivar/Reactivar, filtro de pacientes sesionables, formulario sin estado): **sin pruebas automáticas y sin comprobar en navegador**; lo marcado [P] arriba se refiere a servicio y reglas en emulador.
-- [PEND] Hallazgo de QA: con `get()` la regla de publicación permite desactivar y publicar en el MISMO batch de un clínico malicioso; mitigación `getAfter` propuesta, pendiente de decisión del autor. No afecta a la Quest.
+- [I][P en emulador] Hallazgo de QA cerrado: la regla de publicación exige `activo` también DESPUÉS del batch (`getAfter`), aprobado por el autor. Publicar+desactivar y publicar+archivar en un mismo batch se deniegan. **Residuo que las reglas no pueden cerrar:** publicar y desactivar en commits distintos y en ese orden (lo cubre la cancelación del cliente y, si se aprueba, la Opción B de D-3). No afecta a la Quest; sin probar en Firebase real.
 
 ## 6. Cómo contrastar este contrato
 
