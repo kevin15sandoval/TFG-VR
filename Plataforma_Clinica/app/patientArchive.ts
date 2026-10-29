@@ -38,12 +38,12 @@
 //    por transacción: usuarios/{uid} + dispositivos/X por cancelación + margen). Si hay más: 'limite_dispositivos'
 //    y no se archiva a medias.
 //  - HUECOS (no cubiertos; requieren decisión del autor): (1) los dispositivos de OTROS clínicos no son legibles, así que
-//    sus pendientes no se cancelan; (2) las reglas no pueden buscar un paciente por pid, así que una sesión publicada
-//    DESPUÉS del archivado (por un cliente que se salte la guarda) no se bloquea en servidor; (3) la lista de
-//    dispositivos se obtiene FUERA de la transacción: un dispositivo vinculado entre la lista y el commit no se
-//    procesa; (4) el SDK web solo protege con precondición los documentos ESCRITOS: una Quest que inicie
-//    (pending -> running) entre la lectura y el commit hace fallar la cancelación (las reglas exigen status == pending),
-//    y la transacción se reintenta y acaba en sesion_en_curso; no se ha demostrado contención real (el emulador serializa).
+//    sus pendientes no se cancelan; (2) CERRADO EN reglas.next (Fase 5): el índice pacientesPorPid + la regla de publicación
+//    deniegan en SERVIDOR publicar para pacientes no activos (con las reglas ACTUALES sigue abierto: solo guarda de cliente);
+//    (3) la lista de dispositivos se obtiene FUERA de la transacción: un dispositivo vinculado entre la lista y el commit no
+//    se procesa; (4) MEDIDO en el emulador (tests CARRERA, SDK 12.19): una publicación confirmada entre las lecturas y el
+//    commit invalida la transacción (el SDK protege también los documentos solo LEÍDOS), que se reintenta, ve la nueva pending
+//    y la cancela; una Quest que inicie (pending -> running) acaba en sesion_en_curso. NO verificado contra Firebase real.
 import {
   collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, serverTimestamp, where,
   type Firestore, type DocumentReference, type FieldValue,

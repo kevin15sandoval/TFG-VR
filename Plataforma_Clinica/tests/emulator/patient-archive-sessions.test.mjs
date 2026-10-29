@@ -530,6 +530,74 @@ describe('PR5c-3c archivado + cancelación atómica de sesiones pendientes propi
     assert.equal(r.yaArchivado, false); assert.equal((await verPac('d16')).status, 'archivado');
   });
 
+  // ================================================================ Fase 5 / C: CONCURRENCIA publicar vs archivar / desactivar (determinista)
+  // Se intercala una PUBLICACIÓN COMPLETA de otro cliente justo DESPUÉS de las lecturas de la transacción y ANTES de su commit.
+  // No se supone qué hará el SDK: se observa (intentos de la transacción) y se exige el INVARIANTE: tras la operación el
+  // paciente está en el estado destino y NO queda ninguna sesión pending suya (o se cancela o la publicación se deniega).
+  const pendientesDe = async (dev) => (await aDb.collection(`dispositivos/${dev}/sesiones_registro`).get()).docs.filter((d) => d.data().status === 'pending');
+
+  for (const [nombreOp, op, destino] of [['archivar', archivar, 'archivado'], ['desactivar', desactivar, 'inactivo']]) {
+    for (const [nombreEscenario, conSesionPrevia] of [['sin sesión previa en el dispositivo (current inexistente)', false], ['con una sesión terminal previa (current existente)', true]]) {
+      it(`CARRERA publicar durante ${nombreOp}, ${nombreEscenario}: estado final coherente, sin pending huérfana`, async (t) => {
+        const pid = generarPid(); const id = `cc-${nombreOp}-${conSesionPrevia ? 'p' : 'n'}`; await sembrarPaciente(id, pid);
+        const dev = await sembrarDisp('as-a');
+        if (conSesionPrevia) await sembrarSesion(dev, 'as-a', pid, 'completed', { finalizadaEn: AdminTs.now() });
+        let intentos = 0, publicado = null, errorPublicacion = null;
+        const intercala = (db, fn, opts) => runTransaction(db, async (tx) => {
+          intentos++;
+          const r = await fn(tx);               // todas las lecturas (y las escrituras en cola) ya hechas
+          if (publicado === null && errorPublicacion === null) {
+            // OTRO cliente publica ahora mismo (el paciente sigue 'activo' en el servidor: las reglas lo permiten)
+            try { publicado = await FA.svc.publicarSesionEnDispositivo(dev, sesionDe(pid)); } catch (e) { errorPublicacion = e; }
+          }
+          return r;
+        }, opts);
+        let resultado, errorOp = null;
+        try { resultado = await op(FA, id, { listarDispositivos: async () => [dev], ejecutarTransaccion: intercala }); } catch (e) { errorOp = e; }
+        const pac = await verPac(id); const pend = await pendientesDe(dev);
+        t.diagnostic(`intentos de la transacción=${intentos}; publicación=${publicado ? 'confirmada' : `denegada (${errorPublicacion?.codigo ?? errorPublicacion?.code})`}; operación=${errorOp ? `error ${errorOp.codigo}` : 'ok'}; pending finales=${pend.length}`);
+        assert.ok(publicado !== null || errorPublicacion !== null, 'la publicación intercalada se intentó');
+        if (errorOp === null) {
+          // La operación terminó: el paciente DEBE estar en el estado destino y no puede quedar ninguna pending viva.
+          assert.equal(pac.status, destino);
+          assert.equal(pend.length, 0, `HUECO: quedó una pending de un paciente ${destino}`);
+        } else {
+          // Si la operación falló, no puede haber cambiado nada del paciente.
+          assert.equal(pac.status, 'activo'); assert.ok(errorOp instanceof A.ErrorArchivado, `error tipado, llegó ${errorOp?.message}`);
+        }
+      });
+    }
+  }
+
+  it('CARRERA desactivar vs inicio de la Quest (pending -> running, Promise.all): gana uno solo y el resultado es coherente', async () => {
+    for (let k = 0; k < 3; k++) {
+      const pid = generarPid(); const id = `cd-${k}`; await sembrarPaciente(id, pid);
+      const q = await questVinculada(FA);
+      const { sessionId } = await FA.svc.publicarSesionEnDispositivo(q.uid, sesionDe(pid));
+      const [rd, ri] = await Promise.allSettled([desactivar(FA, id), iniciaQuest(q, sessionId)]);
+      const reg = await verReg(q.uid, sessionId); const pac = await verPac(id);
+      if (reg.status === 'running') {
+        assert.equal(ri.status, 'fulfilled'); assert.equal(rd.status, 'rejected');
+        assert.equal(rd.reason.codigo, 'sesion_en_curso'); assert.equal(pac.status, 'activo');
+      } else {
+        assert.equal(reg.status, 'cancelled'); assert.equal(rd.status, 'fulfilled'); assert.equal(ri.status, 'rejected');
+        assert.equal(pac.status, 'inactivo');
+      }
+    }
+  });
+  it('CARRERA desactivar y publicar a la vez (Promise.all): nunca queda pending de un inactivo', async () => {
+    for (let k = 0; k < 4; k++) {
+      const pid = generarPid(); const id = `cp-${k}`; await sembrarPaciente(id, pid);
+      const dev = await sembrarDisp('as-a');
+      const [rd, rp] = await Promise.allSettled([desactivar(FA, id), FA.svc.publicarSesionEnDispositivo(dev, sesionDe(pid))]);
+      const pac = await verPac(id); const pend = await pendientesDe(dev);
+      if (rd.status === 'fulfilled') {
+        assert.equal(pac.status, 'inactivo');
+        assert.equal(pend.length, 0, `HUECO (iteración ${k}): pending de un inactivo; publicación=${rp.status}`);
+      } else { assert.equal(pac.status, 'activo'); }
+    }
+  });
+
   it('dispositivo revocado propio con pending: también se cancela (no queda viva)', async () => {
     const pid = generarPid(); await sembrarPaciente('p9', pid);
     const dev = await sembrarDisp('as-a', 'revocado'); const sid = await sembrarSesion(dev, 'as-a', pid);
