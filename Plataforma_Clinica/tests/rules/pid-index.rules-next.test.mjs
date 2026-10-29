@@ -298,3 +298,87 @@ describe('transiciones activo <-> inactivo: solo status (+updatedAt); la edició
     await ko(upd(clin('clin-1'), 'pac-1', { status: 'inactivo', alias: 'P-005' }));
   });
 });
+
+// ======================================================================== mitigación getAfter: publicar en el mismo batch que cambia el estado
+describe('publicar en el MISMO batch que desactiva o archiva al paciente: denegado (getAfter)', () => {
+  const lote = (db, dev, sid, cambiosPaciente, { pid = pidDe(1), alias = aliasDe(1) } = {}) => {
+    const v = ts(20 * MIN);
+    const b = writeBatch(db);
+    if (cambiosPaciente) b.update(pRef(db, 'pac-1'), cambiosPaciente);
+    b.set(regRef(db, dev, sid), {
+      sessionId: sid, patientId: pid, patientAlias: alias, gameId: 'gems', duration: 600, difficulty: 'Fácil', therapySide: 'Izquierdo',
+      sessionType: 'Rehabilitación', deviceUid: dev, ownerUid: 'clin-1', publicadaEn: serverTimestamp(), venceEn: v, status: 'pending',
+    });
+    b.set(curRef(db, dev), { sessionId: sid, publicadaEn: serverTimestamp(), venceEn: v });
+    return b.commit();
+  };
+  beforeEach(async () => { await seedPacConIndice('pac-1', 1); });
+
+  it('control: publicación legítima de un paciente activo (batch sin tocar al paciente)', async () => {
+    await ok(lote(clin('clin-1'), 'gafa-1', SA, null));
+  });
+  it('publicar + editar notas del paciente en el mismo batch (sigue activo): OK, sin regresión', async () => {
+    await ok(lote(clin('clin-1'), 'gafa-1', SA, { notes: 'edición normal', updatedAt: serverTimestamp() }));
+  });
+  it('publicar + DESACTIVAR en el mismo batch: denegado y no queda nada escrito', async () => {
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, { status: 'inactivo', updatedAt: serverTimestamp() }));
+    assert.equal((await leerDoc('pacientes/pac-1')).status, 'activo');
+    assert.equal(await leerDoc(`dispositivos/gafa-1/sesiones_registro/${SA}`), null);
+    assert.equal(await leerDoc('dispositivos/gafa-1/sesion_activa/current'), null);
+  });
+  it('publicar + ARCHIVAR en el mismo batch: denegado y no queda nada escrito', async () => {
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, { status: 'archivado', archivadoEn: serverTimestamp(), archivadoPor: 'clin-1' }));
+    assert.equal((await leerDoc('pacientes/pac-1')).status, 'activo');
+    assert.equal(await leerDoc(`dispositivos/gafa-1/sesiones_registro/${SA}`), null);
+  });
+  it('un inactivo que se REACTIVA y publica en el mismo batch: denegado (conservador: get ve el estado previo); en dos pasos, OK', async () => {
+    await seed((db) => updateDoc(pRef(db, 'pac-1'), { status: 'inactivo' }));
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, { status: 'activo', updatedAt: serverTimestamp() }));
+    await ok(updateDoc(pRef(clin('clin-1'), 'pac-1'), { status: 'activo', updatedAt: serverTimestamp() }));
+    await ok(lote(clin('clin-1'), 'gafa-1', SA, null));
+  });
+  it('identidades incorrectas en el batch siguen denegadas: pid de otro paciente, alias ajeno, pid sin índice', async () => {
+    await seedPacConIndice('pac-2', 2);
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, null, { pid: pidDe(2), alias: aliasDe(1) }));
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, null, { pid: pidDe(1), alias: aliasDe(2) }));
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, null, { pid: pidDe(9), alias: aliasDe(1) }));
+    await ok(lote(clin('clin-1'), 'gafa-1', SA, null, { pid: pidDe(2), alias: aliasDe(2) }));
+  });
+  it('tras desactivar en un commit y publicar en otro: sigue denegado (regla de estado previo)', async () => {
+    await ok(updateDoc(pRef(clin('clin-1'), 'pac-1'), { status: 'inactivo', updatedAt: serverTimestamp() }));
+    await ko(lote(clin('clin-1'), 'gafa-1', SA, null));
+  });
+});
+
+describe('presupuesto de accesos con getAfter: varias publicaciones en un mismo batch', () => {
+  const lotes = (db, n) => {
+    const b = writeBatch(db); const v = ts(20 * MIN);
+    for (let i = 0; i < n; i++) {
+      const dev = `gafa-b${i}`; const sid = `sid${String(i).padStart(19, 'B')}`;
+      b.set(regRef(db, dev, sid), {
+        sessionId: sid, patientId: pidDe(1), patientAlias: aliasDe(1), gameId: 'gems', duration: 600, difficulty: 'Fácil', therapySide: 'Izquierdo',
+        sessionType: 'Rehabilitación', deviceUid: dev, ownerUid: 'clin-1', publicadaEn: serverTimestamp(), venceEn: v, status: 'pending',
+      });
+      b.set(curRef(db, dev), { sessionId: sid, publicadaEn: serverTimestamp(), venceEn: v });
+    }
+    return b.commit();
+  };
+  const sembrarDispositivos = (n) => seed(async (db) => {
+    for (let i = 0; i < n; i++) await setDoc(doc(db, `dispositivos/gafa-b${i}`), { estado: 'vinculado', ownerUid: 'clin-1', codigoActual: 'AAAAAAAA', creadoEn: Timestamp.now() });
+  });
+  beforeEach(async () => { await seedPacConIndice('pac-1', 1); await sembrarDispositivos(15); });
+
+  it('2 publicaciones (2 dispositivos) en un mismo batch con la regla nueva: OK (holgura sobre el uso normal de 1)', async () => {
+    await ok(lotes(clin('clin-1'), 2));
+  });
+  // MEDIDO en el emulador (Fase 5): con la regla antigua (solo get) y con la nueva (get + getAfter) caben 14 publicaciones por batch y
+  // la 15ª supera el límite de accesos. getAfter sobre el MISMO documento no consume accesos extra. Uso real: 1 publicación por batch
+  // (peor caso 2 escrituras de registro: la nueva + la anterior a 'vencida'). Si estas dos aserciones cambian, el presupuesto ha variado.
+  it('MEDIDA: 14 publicaciones en un batch caben y 15 superan el límite de accesos (la regla nueva no lo reduce)', async () => {
+    await ok(lotes(clin('clin-1'), 14));
+    await env.clearFirestore();
+    await seedPacConIndice('pac-1', 1); await sembrarDispositivos(15);
+    await seed(async (db) => { await setDoc(doc(db, 'usuarios/clin-1'), { rol: 'fisioterapeuta' }); });
+    await ko(lotes(clin('clin-1'), 15));
+  });
+});
