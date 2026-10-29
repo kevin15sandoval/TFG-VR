@@ -5,7 +5,7 @@
 // Solo emulador local, proyecto ficticio demo-tfg-vr, datos sintéticos. Se ejecuta con `pnpm test:emulator`.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -27,6 +27,20 @@ const [FS_HOST, FS_PORT] = FS.split(':');
 
 const { obtenerEstadoAcceso, reevaluarTrasVerificar } = await import(pathToFileURL(join(root, 'app', 'accessState.ts')).href);
 const { leerRolUsuario } = await import(pathToFileURL(join(root, 'app', 'accessData.ts')).href);
+
+// Ejecuta el seeder SIN bloquear el bucle de eventos. Con spawnSync (varios segundos) el cliente fetch no puede descartar las
+// conexiones keep-alive que el emulador de Auth cierra por inactividad (~5 s) y la primera petición posterior las reutiliza y falla
+// con ECONNRESET ("auth/network-request-failed"). Causa medida con un hook de fetch en 14 ejecuciones (9 fallos) y reproducida a propósito.
+function ejecutarSemilla(env, ms = 60_000) {
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, [SEED], { env });
+    let stdout = '', stderr = '';
+    c.stdout.on('data', (d) => { stdout += d; });
+    c.stderr.on('data', (d) => { stderr += d; });
+    const t = setTimeout(() => c.kill(), ms);
+    c.on('close', (status) => { clearTimeout(t); resolve({ status, stdout, stderr }); });
+  });
+}
 
 const apps = [];
 let adminApp, aAuth, aDb;
@@ -70,7 +84,7 @@ describe('guard de acceso contra emuladores reales', () => {
     await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT_ID}/accounts`, { method: 'DELETE' });
     await fetch(`http://${FS}/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`, { method: 'DELETE' });
     const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, FIRESTORE_EMULATOR_HOST: FS, FIREBASE_AUTH_EMULATOR_HOST: AUTH };
-    const r = spawnSync(process.execPath, [SEED], { env, encoding: 'utf8', timeout: 60_000 });
+    const r = await ejecutarSemilla(env);
     assert.equal(r.status, 0, `seed falló: ${r.stderr}${r.stdout}`);
     adminApp = adminInit({ projectId: PROJECT_ID }, 'acceso-admin');
     aAuth = adminAuth(adminApp);
