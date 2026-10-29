@@ -77,6 +77,12 @@ describe('backfill: planificador y guarda de entorno (puros)', () => {
       { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', GCLOUD_PROJECT: 'tfg-vr-real' },                         // proyecto real
       { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', GOOGLE_APPLICATION_CREDENTIALS: 'C:/x/serviceAccount.json' }, // credenciales
     ]) assert.equal(B.comprobarEntorno(env).ok, false, JSON.stringify(env));
+    // Hosts hostiles que intentan colarse como «local» (revisión de seguridad de Hugo): ninguno debe pasar la guarda.
+    for (const host of [
+      'localhost.evil.com:8080', '127.0.0.1.evil.com:8080', '127.0.0.1:8080@evil.com', '127.0.0.1@evil.com:8080', 'LOCALHOST:8080',
+      '[::1]:8080', '::1:8080', '127.0.0.1:8080/x', '127.0.0.1:8080\n', 'localhost:8080 ', '0.0.0.0:8080', '127.0.0.2:8080', ' 127.0.0.1:8080',
+      '127.0.0.1', 'localhost:', ':8080', '127.0.0.1:8080:9', 'http://127.0.0.1:8080', '127.0.0.1:123456',
+    ]) assert.equal(B.comprobarEntorno({ FIRESTORE_EMULATOR_HOST: host }).ok, false, JSON.stringify(host));
     assert.equal(B.comprobarEntorno({ FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' }, 'tfg-real').ok, false);
   });
 });
