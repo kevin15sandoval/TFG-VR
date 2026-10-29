@@ -606,14 +606,17 @@ service cloud.firestore {
     }
 
     // Fase 5: el pid existe en el indice, apunta a un paciente real con ESE pid y ESE alias, y esta 'activo'.
-    // Lecturas: indice + paciente (2 documentos distintos).
+    // Lecturas: indice + paciente (get y getAfter del paciente: hasta 3 accesos, ver tests de presupuesto).
     function pidPublicable(pid, alias) {
       return exists(idxRuta(pid))
         && idOpaco(get(idxRuta(pid)).data.get('pacienteId', null))
         && exists(pacRuta(get(idxRuta(pid)).data.pacienteId))
         && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('pid', null) == pid
         && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('alias', null) == alias
-        && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('status', null) == 'activo';
+        && get(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('status', null) == 'activo'
+        // Mitigacion (hallazgo de QA): el estado DESPUES del batch tambien debe ser 'activo'. Impide publicar en el mismo
+        // commit que desactiva o archiva al paciente. getAfter == get cuando el batch no toca al paciente.
+        && getAfter(pacRuta(get(idxRuta(pid)).data.pacienteId)).data.get('status', null) == 'activo';
     }
 
     function ultimoAntes() {
