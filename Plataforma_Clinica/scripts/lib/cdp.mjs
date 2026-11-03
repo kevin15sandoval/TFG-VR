@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export async function abrirNavegador(args = process.argv.slice(2), puerto = 19222) {
-  const URL_BASE = args.includes('--url') ? args[args.indexOf('--url') + 1] : 'http://localhost:5173';
-  if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+/.test(URL_BASE)) { console.error('Solo se admite la web local (localhost/127.0.0.1).'); process.exit(1); }
+  const URL_BASE = (args.includes('--url') ? args[args.indexOf('--url') + 1] : 'http://localhost:5173').replace(/\/$/, '');
+  if (!/^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}\/?$/.test(URL_BASE)) { console.error('Solo se admite la web local: http://localhost:<puerto> o http://127.0.0.1:<puerto> (sin ruta, usuario ni sufijos).'); process.exit(1); }
   const OUT = join(process.cwd(), '.visual-out');
   mkdirSync(OUT, { recursive: true });
   const NAV = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(existsSync);

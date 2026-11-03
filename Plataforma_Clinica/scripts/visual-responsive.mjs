@@ -32,7 +32,7 @@ const ruta = () => ev('location.pathname');
 const focoEn = () => ev(`(document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent || '').trim()`);
 const clic = (sel) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e?.click(); return !!e; })()`);
 // Pulsación real (keyDown + keyUp) por CDP: la ejecuta el navegador como si fuera el teclado.
-const tecla = async (key) => { const p = { key, code: key, windowsVirtualKeyCode: key === 'Escape' ? 27 : 0 }; await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...p }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); };
+const tecla = async (key, shift = false) => { const p = { key, code: key === 'Tab' ? 'Tab' : key, windowsVirtualKeyCode: key === 'Escape' ? 27 : key === 'Tab' ? 9 : 0, modifiers: shift ? 8 : 0 }; await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...p }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); };
 
 // Elementos visibles cuyo borde derecho se sale del viewport y que NO están dentro de un contenedor con desplazamiento propio.
 const recortados = () => ev(`(() => {
@@ -77,6 +77,22 @@ for (const [vp, ancho] of [['movil', 390], ['tableta', 768], ['escritorio', 1440
       igual(await abierto(), false, 'abierto'); igual(await visible('aside'), false, 'aside visible');
       return igual(await focoEn(), 'Abrir menú', 'foco');
     });
+    await paso(`[${vp}] menú abierto: el contenido está inerte y el foco NUNCA cae en él (24 Tab y 24 Shift+Tab); al cerrar se quita inert`, async () => {
+      await clic('header button[aria-label="Abrir menú"]'); await dormir(350);
+      igual(await ev(`document.querySelector('main').hasAttribute('inert')`), true, 'main inert');
+      // Con main inerte, tras el último elemento del menú el foco pasa al navegador (BODY): es normal. Lo que NO puede pasar es que
+      // caiga en el contenido tapado por el fondo.
+      for (const sh of [false, true]) {
+        for (let i = 0; i < 24; i++) {
+          await tecla('Tab', sh); await dormir(30);
+          const enContenido = await ev(`!!document.activeElement?.closest('main')`);
+          if (enContenido) throw new Error((sh ? 'Shift+' : '') + 'Tab llevó el foco al contenido tapado en la pulsación ' + (i + 1) + ': ' + (await ev(`document.activeElement?.tagName + ' ' + (document.activeElement?.textContent || '').slice(0, 30)`)));
+        }
+      }
+      const enMenu = await ev(`!!document.querySelector('aside')?.querySelector('button:not([disabled])')`); igual(enMenu, true, 'el menú tiene controles alcanzables');
+      await clic('aside button[aria-label="Cerrar menú"]'); await dormir(350);
+      return igual(await ev(`document.querySelector('main').hasAttribute('inert')`), false, 'main sin inert tras cerrar');
+    });
     await paso(`[${vp}] el botón «Cerrar menú» y el fondo también cierran`, async () => {
       await clic('header button[aria-label="Abrir menú"]'); await dormir(300); await clic('button[aria-label="Cerrar menú"]'); await dormir(350);
       igual(await abierto(), false, 'cerrar con botón');
@@ -120,7 +136,7 @@ for (const [vp, ancho] of [['movil', 390], ['tableta', 768], ['escritorio', 1440
   }
 }
 await vista('escritorio');
-await paso('Consola: sin excepciones no controladas', async () => !errores.some((e) => e.startsWith('EXCEPCIÓN')));
+await paso('Consola: sin excepciones ni console.error de la aplicación', async () => { const malos = errores.filter((e) => e.startsWith('EXCEPCIÓN') || e.startsWith('console.error')); if (malos.length) throw new Error(malos[0].slice(0, 160)); return true; });
 const cuenta = (e) => informe.filter((x) => x.estado === e).length;
 writeFileSync(join(OUT, 'informe-responsive.json'), JSON.stringify({ fecha: new Date().toISOString(), informe, erroresConsola: errores }, null, 2));
 console.log(`\nPASS ${cuenta('PASS')} · FAIL ${cuenta('FAIL')} · errores de consola ${errores.length}\nCapturas e informe en ${OUT}`);

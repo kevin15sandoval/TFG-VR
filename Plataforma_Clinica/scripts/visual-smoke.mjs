@@ -98,7 +98,7 @@ await paso('Publicar: asistente paciente -> juego -> parámetros -> pantalla de 
   await foto('20-nueva-sesion-parametros'); await pulsar('iniciar vr'); await dormir(1500); await foto('20b-conectar');
   return /Quest de destino/.test(await texto()) && /Quest demo/.test(await texto());
 });
-await paso('Publicar: la Quest vinculada se elige sola y el botón Enviar está activo', async () => ev(`(() => { const r = document.querySelector('[role=radio][aria-checked=true]'); const b = [...document.querySelectorAll('button')].find((x) => /enviar sesión/i.test(x.textContent)); return !!r && !!b && !b.disabled; })()`));
+await paso('Publicar: la Quest vinculada se elige sola y el botón Enviar está activo', async () => ev(`(() => { const r = document.querySelector('[aria-pressed=true][data-quest]'); const b = [...document.querySelectorAll('button')].find((x) => /enviar sesión/i.test(x.textContent)); return !!r && !!b && !b.disabled; })()`));
 await paso('Publicar: enviar -> «Esperando a la Quest» y UN registro pending en la Quest', async () => {
   await pulsar('enviar sesión'); await dormir(3500); await foto('20c-esperando');
   const reg = (await registrosFs()).filter((x) => x.campos.status === 'pending');
@@ -123,7 +123,7 @@ await paso('Resultados: «Ver resultados» abre el detalle', async () => {
 
 // El diseño adaptable (menú, anchos, recortes, accesibilidad) lo cubre scripts/visual-responsive.mjs.
 await vista('escritorio');
-await paso('Consola: sin excepciones de React no controladas durante todo el recorrido', async () => !errores.some((e) => e.startsWith('EXCEPCIÓN')));
+await paso('Consola: sin excepciones ni console.error de la aplicación en todo el recorrido', async () => { const malos = errores.filter((e) => e.startsWith('EXCEPCIÓN') || e.startsWith('console.error')); if (malos.length) throw new Error(malos[0].slice(0, 160)); return true; });
 
 writeFileSync(join(OUT, 'informe.json'), JSON.stringify({ fecha: new Date().toISOString(), url: URL_BASE, informe, erroresConsola: errores }, null, 2));
 const cuenta = (e) => informe.filter((x) => x.estado === e).length;
