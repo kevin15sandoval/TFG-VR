@@ -12,6 +12,7 @@
     "emulators:dev": "firebase emulators:start --config firebase.emulator.json --project demo-tfg-vr",
     "seed:emulator": "node --env-file=.env.emulator scripts/seed-emulator.mjs",
     "test:emulator": "firebase emulators:exec --config firebase.emulator.json --only firestore,auth --project demo-tfg-vr \"node --test --test-concurrency=1 tests/emulator/*.test.mjs\"",
+    "test:integracion": "firebase emulators:exec --config firebase.emulator.json --only firestore,auth --project demo-tfg-vr \"node --test --test-concurrency=1 tests/integracion/ejecutar.mjs\"",
     "test": "node --test app/utils/sessionHistory.test.ts app/utils/resultsView.test.ts"
   },
   "dependencies": {
