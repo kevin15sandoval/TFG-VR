@@ -33,6 +33,7 @@ export function ConnectDevicePage({ config, patients, onSessionSent, onBack, onG
   const [registro, setRegistro] = useState<RegistroVista | null>(null);
   const [, setReloj] = useState(0);
   const enviando = useRef(false); // guarda de doble envío (doble clic / dos pestañas lo cubre el servicio)
+  const cancelando = useRef(false); // guarda de doble clic al cancelar
   // La callback se guarda en una ref: si estuviera en las dependencias del efecto, cada re-render del padre
   // re-suscribiría la lectura y dispararía onSessionSent varias veces.
   const onSentRef = useRef(onSessionSent);
@@ -100,9 +101,11 @@ export function ConnectDevicePage({ config, patients, onSessionSent, onBack, onG
   }
 
   async function handleCancelar() {
-    if (!sessionId || !deviceUid) return;
+    if (!sessionId || !deviceUid || cancelando.current) return;
+    cancelando.current = true;
     try { await dispositivos.cancelarSesion(deviceUid, sessionId); }
     catch (e) { setAviso(e instanceof Error ? e.message : "No se pudo cancelar la sesión."); }
+    finally { cancelando.current = false; }
   }
 
   function enviarDeNuevo() { setSessionId(""); setRegistro(null); setAviso(""); setFase("idle"); }
@@ -114,7 +117,7 @@ export function ConnectDevicePage({ config, patients, onSessionSent, onBack, onG
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-2xl mx-auto">
       <div className="flex items-center gap-3 mb-8">
-        <button onClick={onBack} aria-label="Volver" className="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-center cursor-pointer transition-colors text-slate-500">
+        <button onClick={onBack} disabled={fase === "sending"} aria-label="Volver" title={fase === "sending" ? "Espera a que termine el envío" : undefined} className="w-9 h-9 rounded-xl border disabled:opacity-40 disabled:cursor-not-allowed border-slate-200 hover:bg-slate-50 flex items-center justify-center cursor-pointer transition-colors text-slate-500">
           <ArrowLeft size={16} />
         </button>
         <div>
@@ -162,9 +165,9 @@ export function ConnectDevicePage({ config, patients, onSessionSent, onBack, onG
             </div>
           )}
           {quests !== null && quests.length > 0 && (
-            <div role="radiogroup" aria-label="Quest de destino" className="space-y-2">
+            <div role="group" aria-label="Quest de destino" className="space-y-2">
               {quests.map((d) => (
-                <button key={d.uid} type="button" role="radio" aria-checked={deviceUid === d.uid} onClick={() => setDeviceUid(d.uid)}
+                <button key={d.uid} type="button" data-quest aria-pressed={deviceUid === d.uid} onClick={() => setDeviceUid(d.uid)}
                   className={cx("w-full min-h-[44px] text-left px-4 py-2.5 rounded-xl border text-sm font-semibold cursor-pointer transition-colors",
                     deviceUid === d.uid ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-200 text-slate-700 hover:bg-slate-50")}>
                   {d.alias ?? "Quest sin nombre"}

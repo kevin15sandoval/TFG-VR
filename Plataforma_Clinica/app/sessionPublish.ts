@@ -7,17 +7,20 @@
 // Diseño (como devices.ts / patientIdentity.ts): recibe sus dependencias por parámetro y usa solo sintaxis TypeScript "borrable",
 // así se prueba con node contra el emulador.
 //
-// Garantías (todas verificadas ANTES de escribir; si falla una, no se escribe nada de la sesión):
+// Garantías (verificadas ANTES de escribir; si falla una de estas comprobaciones, no se escribe nada, ni siquiera la identidad):
 //   1. el paciente existe y está ACTIVO (lectura al SERVIDOR; las reglas.next lo vuelven a exigir al publicar);
 //   2. tiene identidad: se asigna (transacción idempotente) si falta;
-//   3. la Quest pertenece al clínico y está VINCULADA (lista del servidor);
+//   3. la Quest pertenece al clínico y está VINCULADA (lista de SUS dispositivos; las reglas lo vuelven a exigir al publicar);
 //   4. el juego es uno de los cuatro y la duración es un número positivo de minutos (se envía en segundos, entero 1..7200);
-//   5. no se duplica: el servicio no pisa una sesión viva (sesion_pendiente_viva / sesion_en_curso), y tras un
-//      resultado desconocido se RECONCILIA con la sesión vigente en vez de reintentar a ciegas.
+//   5. no se duplica: ANTES de asignar identidad se comprueba si hay una sesión viva en esa Quest (sesion_pendiente_viva /
+//      sesion_en_curso; el servicio la vuelve a comprobar al publicar). Tras un resultado desconocido se RECONCILIA por el
+//      sessionId DEL INTENTO (el que el servicio generó y puso en el error): solo se adopta ESE registro, nunca «la sesión
+//      vigente», así que una sesión de otra pestaña no se puede adoptar por error. Si no se puede demostrar, se propaga el
+//      resultado desconocido y se pide al usuario revisar el estado antes de repetir.
 // No se envía heightMode: no forma parte del contrato (el camino antiguo tampoco lo enviaba).
 import { doc, getDocFromServer, type Firestore } from "firebase/firestore";
 import { asegurarIdentidadPaciente, exigirPacienteActivo, identificadorParaQuest } from "./patientIdentity.ts";
-import { ErrorDispositivo, JUEGOS_VALIDOS, validarSesionParaDispositivo, type JuegoId, type SesionParaDispositivo, type RegistroVista, type DispositivoVista } from "./devices.ts";
+import { ErrorDispositivo, JUEGOS_VALIDOS, MARGEN_RELOJ_MS, validarSesionParaDispositivo, type JuegoId, type SesionParaDispositivo, type RegistroVista, type DispositivoVista } from "./devices.ts";
 
 export type CodigoErrorPublicacion =
   | "config_invalida"        // falta paciente, Quest o juego
@@ -58,6 +61,7 @@ export interface ServicioPublicacion {
   listarMisDispositivosUnaVez(): Promise<DispositivoVista[]>;
   publicarSesionEnDispositivo(deviceUid: string, sesion: SesionParaDispositivo): Promise<{ sessionId: string; venceEn: number; vencidaAnterior: string | null }>;
   leerSesionVigente(deviceUid: string): Promise<RegistroVista | null>;
+  leerRegistro(deviceUid: string, sessionId: string): Promise<RegistroVista | null>;
 }
 
 export interface ResultadoPublicacion {
@@ -120,6 +124,13 @@ export async function publicarSesionClinica(o: OpcionesPublicar): Promise<Result
   const mias = await o.servicio.listarMisDispositivosUnaVez();
   const disp = mias.find((d) => d.uid === deviceUid);
   if (!disp || disp.estado !== "vinculado") throw new ErrorPublicacion("dispositivo_no_vinculado");
+  // sesión viva en esa Quest: se rechaza ANTES de asignar identidad (no se consume un alias si la publicación no puede ocurrir)
+  const viva = await o.servicio.leerSesionVigente(deviceUid);
+  if (viva) {
+    const t = (o.ahora ?? Date.now)();
+    if (viva.status === "running" || viva.status === "cancel_requested") throw new ErrorDispositivo("sesion_en_curso", "Hay una sesión en curso en esa Quest. Espera a que termine o solicita su cancelación.", undefined, viva.sessionId);
+    if (viva.status === "pending" && (viva.venceEn === null || t < viva.venceEn + MARGEN_RELOJ_MS)) throw new ErrorDispositivo("sesion_pendiente_viva", "Ya hay una sesión pendiente de iniciar en esa Quest. Cancélala antes de enviar otra.", undefined, viva.sessionId);
+  }
   // validar juego y duración también antes de asignar identidad (construirSesionParaQuest los comprueba)
   // (con una identidad de relleno: valida la forma COMPLETA con el mismo validador que usará el servicio, sin tocar al paciente)
   validarSesionParaDispositivo(construirSesionParaQuest(config, { patientId: "x".repeat(22), patientAlias: "P-001" }));
@@ -133,12 +144,18 @@ export async function publicarSesionClinica(o: OpcionesPublicar): Promise<Result
     return { sessionId: r.sessionId, deviceUid, venceEn: r.venceEn, recuperada: false };
   } catch (e) {
     if (!(e instanceof ErrorDispositivo) || e.codigo !== "resultado_desconocido") throw e;
-    // El commit pudo aplicarse: reconciliar con la sesión vigente; si es la nuestra, no se reintenta ni se duplica.
+    // El commit pudo aplicarse. Se reconcilia SOLO con el registro de ESTE intento (e.sessionId lo genera el servicio en este
+    // intento y es único: 128 bits aleatorios). Sin identificador del intento no se adopta nada.
+    if (typeof e.sessionId !== "string" || e.sessionId.length === 0) throw e;
     const t0 = (o.ahora ?? Date.now)();
-    const v = await o.servicio.leerSesionVigente(deviceUid);
-    if (v && v.status === "pending" && v.patientId === sesion.patientId && v.gameId === sesion.gameId
-        && v.publicadaEn !== null && t0 - v.publicadaEn < 5 * 60_000 && v.venceEn !== null) {
-      return { sessionId: v.sessionId, deviceUid, venceEn: v.venceEn, recuperada: true };
+    const r = await o.servicio.leerRegistro(deviceUid, e.sessionId);
+    if (r && r.sessionId === e.sessionId && r.deviceUid === deviceUid
+        && r.patientId === sesion.patientId && r.patientAlias === sesion.patientAlias && r.gameId === sesion.gameId
+        && r.duration === sesion.duration && r.difficulty === sesion.difficulty
+        && r.therapySide === sesion.therapySide && r.sessionType === sesion.sessionType
+        && r.publicadaEn !== null && t0 - r.publicadaEn < 5 * 60_000 && r.venceEn !== null) {
+      // Es nuestra. Puede estar ya en cualquier estado (p. ej. la Quest la inició entre medias): la pantalla sigue su estado real.
+      return { sessionId: r.sessionId, deviceUid, venceEn: r.venceEn, recuperada: true };
     }
     throw e; // no se pudo confirmar: el llamante debe revisar el estado antes de repetir
   }

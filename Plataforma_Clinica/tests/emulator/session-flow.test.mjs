@@ -153,18 +153,76 @@ describe('PR6 web: publicarSesionClinica', () => {
     await rechaza(publicar(A, 'u3', dev), D.ErrorDispositivo, 'sesion_en_curso');
     assert.equal((await registros(dev)).length, 1);
   });
-  it('RESULTADO DESCONOCIDO tras el commit: se reconcilia con la sesión vigente y NO se duplica', async () => {
+  // ------------------------------------------------------------------ reconciliación tras RESULTADO DESCONOCIDO (por el sessionId del intento)
+  // conCorte(svc) = servicio real que aplica el commit y luego pierde la confirmación (error con el sessionId del intento).
+  const conCorte = (svc, { despuesDeAplicar, sidFalso, sinSid } = {}) => ({
+    ...svc,
+    publicarSesionEnDispositivo: async (...a) => {
+      if (sidFalso) { await sidFalso(); throw new D.ErrorDispositivo('resultado_desconocido', 'corte', undefined, sinSid ? undefined : D.generarSessionId()); }
+      const r = await svc.publicarSesionEnDispositivo(...a);
+      if (despuesDeAplicar) await despuesDeAplicar(r);
+      throw new D.ErrorDispositivo('resultado_desconocido', 'corte tras el commit', undefined, sinSid ? undefined : r.sessionId);
+    },
+  });
+  it('RESULTADO DESCONOCIDO tras el commit: se adopta SOLO el registro del intento y NO se duplica', async () => {
     await sembrarPac('r1'); const dev = await sembrarDisp('sf-a');
-    const roto = { ...A.svc, publicarSesionEnDispositivo: async (...a) => { await A.svc.publicarSesionEnDispositivo(...a); throw new D.ErrorDispositivo('resultado_desconocido', 'corte tras el commit'); } };
-    const r = await P.publicarSesionClinica({ db: A.db, servicio: roto, config: CFG('r1'), deviceUid: dev });
+    const r = await P.publicarSesionClinica({ db: A.db, servicio: conCorte(A.svc), config: CFG('r1'), deviceUid: dev });
     assert.equal(r.recuperada, true);
     const regs = await registros(dev); assert.equal(regs.length, 1); assert.equal(regs[0].sessionId, r.sessionId);
   });
-  it('resultado desconocido y la sesión NO existe (no se aplicó): se propaga el error para que el usuario revise', async () => {
-    await sembrarPac('r2'); const dev = await sembrarDisp('sf-a');
-    const roto = { ...A.svc, publicarSesionEnDispositivo: async () => { throw new D.ErrorDispositivo('resultado_desconocido', 'sin red'); } };
-    await rechaza(P.publicarSesionClinica({ db: A.db, servicio: roto, config: CFG('r2'), deviceUid: dev }), D.ErrorDispositivo, 'resultado_desconocido');
+  it('RESULTADO DESCONOCIDO y la Quest ya la inició (running) antes de reconciliar: se adopta igualmente (es la nuestra)', async () => {
+    await sembrarPac('r1b'); const dev = await sembrarDisp('sf-a');
+    const svc = conCorte(A.svc, { despuesDeAplicar: (r) => aDb.doc(`dispositivos/${dev}/sesiones_registro/${r.sessionId}`).update({ status: 'running', iniciadaEn: AdminTs.now() }) });
+    const r = await P.publicarSesionClinica({ db: A.db, servicio: svc, config: CFG('r1b'), deviceUid: dev });
+    assert.equal(r.recuperada, true); assert.equal((await registros(dev))[0].status, 'running');
+  });
+  it('resultado desconocido y el intento NO se aplicó: se propaga el error aunque OTRA PESTAÑA haya publicado lo mismo (no se adopta su sesión)', async () => {
+    await sembrarPac('r2'); const dev = await sembrarDisp('sf-a'); const A2 = await entrar('sfa@example.test');
+    let ajena;
+    const svc = conCorte(A.svc, { sidFalso: async () => { ajena = await publicar(A2, 'r2', dev); } }); // la pestaña 2 publica ANTES del corte, con los MISMOS parámetros
+    await assert.rejects(P.publicarSesionClinica({ db: A.db, servicio: svc, config: CFG('r2'), deviceUid: dev }), (e) => e instanceof D.ErrorDispositivo && e.codigo === 'resultado_desconocido');
+    const regs = await registros(dev); assert.equal(regs.length, 1, 'solo la sesión de la otra pestaña');
+    assert.equal(regs[0].sessionId, ajena.sessionId);
+  });
+  it('resultado desconocido SIN sessionId del intento: nunca se adopta nada, aunque el registro exista y coincida', async () => {
+    await sembrarPac('r3'); const dev = await sembrarDisp('sf-a');
+    const roto = { ...A.svc, publicarSesionEnDispositivo: async (...a) => { await A.svc.publicarSesionEnDispositivo(...a); throw new D.ErrorDispositivo('resultado_desconocido', 'corte'); } };
+    await rechaza(P.publicarSesionClinica({ db: A.db, servicio: roto, config: CFG('r3'), deviceUid: dev }), D.ErrorDispositivo, 'resultado_desconocido');
+    assert.equal((await registros(dev)).length, 1, 'se aplicó, pero sin sessionId del intento no se puede demostrar que es nuestra');
+  });
+  it('resultado desconocido y el registro de ESE sessionId existe pero con parámetros distintos: no se adopta', async () => {
+    await sembrarPac('r4'); const dev = await sembrarDisp('sf-a');
+    const svc = conCorte(A.svc, { despuesDeAplicar: (r) => aDb.doc(`dispositivos/${dev}/sesiones_registro/${r.sessionId}`).update({ difficulty: 'Otra' }) });
+    await rechaza(P.publicarSesionClinica({ db: A.db, servicio: svc, config: CFG('r4'), deviceUid: dev }), D.ErrorDispositivo, 'resultado_desconocido');
+  });
+  it('resultado desconocido y el registro es de OTRO paciente con el mismo juego: no se adopta', async () => {
+    await sembrarPac('r5'); await sembrarPac('r5b'); const dev = await sembrarDisp('sf-a');
+    const otro = await I.asegurarIdentidadPaciente({ db: A.db, pacienteId: 'r5b' });
+    const svc = conCorte(A.svc, { despuesDeAplicar: (r) => aDb.doc(`dispositivos/${dev}/sesiones_registro/${r.sessionId}`).update({ patientId: otro.pid, patientAlias: otro.alias }) });
+    await rechaza(P.publicarSesionClinica({ db: A.db, servicio: svc, config: CFG('r5'), deviceUid: dev }), D.ErrorDispositivo, 'resultado_desconocido');
+  });
+  it('resultado desconocido y no se aplicó: error propagado y nada escrito', async () => {
+    await sembrarPac('r6'); const dev = await sembrarDisp('sf-a');
+    const roto = { ...A.svc, publicarSesionEnDispositivo: async () => { throw new D.ErrorDispositivo('resultado_desconocido', 'sin red', undefined, D.generarSessionId()); } };
+    await rechaza(P.publicarSesionClinica({ db: A.db, servicio: roto, config: CFG('r6'), deviceUid: dev }), D.ErrorDispositivo, 'resultado_desconocido');
     await nada(dev);
+  });
+  it('CONCURRENCIA entre pestañas con corte: la pestaña A pierde la confirmación y la B publica lo mismo; exactamente UNA sesión pending y ninguna adopción cruzada', async () => {
+    for (let k = 0; k < 4; k++) {
+      await sembrarPac(`cc${k}`); const dev = await sembrarDisp('sf-a'); const B2 = await entrar('sfa@example.test');
+      const rs = await Promise.allSettled([P.publicarSesionClinica({ db: A.db, servicio: conCorte(A.svc), config: CFG(`cc${k}`), deviceUid: dev }), publicar(B2, `cc${k}`, dev)]);
+      const pend = (await registros(dev)).filter((r) => r.status === 'pending');
+      assert.equal(pend.length, 1, `ronda ${k}: ${JSON.stringify(rs.map((r) => r.status + ':' + (r.reason?.codigo ?? r.value?.sessionId)))}`);
+      for (const r of rs) if (r.status === 'fulfilled') assert.equal(r.value.sessionId, pend[0].sessionId, 'quien declara éxito apunta a la única sesión viva');
+    }
+  });
+  it('IDENTIDAD tras la comprobación de sesión viva: con una sesión pendiente viva en la Quest no se asigna identidad ni se consume alias', async () => {
+    await sembrarPac('v9'); await sembrarPac('v10'); const dev = await sembrarDisp('sf-a');
+    await publicar(A, 'v9', dev);                                   // sesión viva de OTRO paciente (consume el alias 1)
+    const antes = (await aDb.doc('config/aliasPacientes').get()).data().ultimo;
+    await rechaza(publicar(A, 'v10', dev), D.ErrorDispositivo, 'sesion_pendiente_viva');
+    assert.equal((await aDb.doc('pacientes/v10').get()).data().pid, undefined, 'v10 sin identidad');
+    assert.equal((await aDb.doc('config/aliasPacientes').get()).data().ultimo, antes, 'contador de alias intacto');
   });
   it('reglas.next: un cliente que se salta las guardas y publica para un inactivo recibe permission-denied (defensa en servidor)', async () => {
     await sembrarPac('s1'); const dev = await sembrarDisp('sf-a');
