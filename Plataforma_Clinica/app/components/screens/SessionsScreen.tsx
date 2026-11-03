@@ -4,7 +4,6 @@ import type { Patient, SessionConfig } from "../../types";
 import { Card, Badge } from "../shared";
 import { SIDES, DIFFICULTIES, DURATIONS, SESSION_TYPES } from "../../constants";
 import { MINIGAMES } from "../../config/gameConfig";
-import { publishActiveSession } from "../../db";
 import { cx } from "../../utils/helpers";
 
 interface SessionsScreenProps {
@@ -50,7 +49,8 @@ export function SessionsScreen({ patients }: SessionsScreenProps) {
 
     setIsPublishing(true);
     try {
-      await publishActiveSession(config);
+      void config; // pantalla retirada (no está montada en ninguna ruta): la publicación va por «Nueva sesión» -> publicarSesionClinica
+      throw new Error("Pantalla retirada: usa Nueva sesión para enviar una sesión a la Quest.");
       setPublishSuccess(true);
       setTimeout(() => {
         setPublishSuccess(false);

@@ -20,7 +20,6 @@ export { db };
 
 const COL_PATIENTS       = "pacientes";
 const COL_SESSIONS       = "sesiones";
-const COL_ACTIVE_SESSION = "sesion_activa";   // Godot lee esto al arrancar
 
 // ── PACIENTES ─────────────────────────────────────────────────────────────────
 
@@ -102,21 +101,7 @@ export function subscribeSessions(cb: (sessions: SessionRecord[]) => void, onErr
     const sessions = sortRawSessionsDesc(unsorted as unknown as Record<string, unknown>[]) as unknown as SessionRecord[];
     cb(sessions);
     
-    // Auto-limpiar sesión activa si detectamos nueva sesión desde VR
-    // (el juego terminó y guardó resultados)
-    // Solo cuenta con createdAt real (Timestamp): un documento sin createdAt NO
-    // debe considerarse "reciente", o limpiaría la sesión activa en cada snapshot.
-    const latestFromVR = sessions.find(s => s.fromVR === true && s.createdAt instanceof Timestamp);
-    if (latestFromVR) {
-      // Verificar si es reciente (últimos 10 segundos)
-      const now = Date.now();
-      const sessionTime = (latestFromVR.createdAt as unknown as Timestamp).toMillis();
-
-      if (now - sessionTime < 10000) {  // Menos de 10 segundos
-        console.log("[DB] Nueva sesión VR detectada, limpiando sesión activa...");
-        clearActiveSession().catch(console.error);
-      }
-    }
+    // (Retirado en PR6 web: ya no se limpia la sesión activa de la raíz; el ciclo de vida va por dispositivo, ver devices.ts.)
   }, err => { console.error("[DB] Error en suscripción a sesiones:", err); onError?.(err); });
 }
 
@@ -222,11 +207,6 @@ export async function publishActiveSession(_config?: SessionConfig, _patient?: P
   throw new Error("publishActiveSession está retirada: usa publicarSesionClinica (app/sessionPublish.ts).");
 }
 
-/** Elimina la sesión activa (al cancelar o terminar) */
-export async function clearActiveSession() {
-  return deleteDoc(doc(db, COL_ACTIVE_SESSION, "current"));
-}
-
 // ── DISPOSITIVOS VR (vinculación Quest) ───────────────────────────────────────
 
 const COL_DEVICES = "dispositivos";
@@ -261,22 +241,6 @@ export function subscribeDeviceLink(
     if (!snap.exists()) return;
     const d = snap.data();
     cb({ status: d.status ?? "waiting", deviceId: d.deviceId ?? null });
-  });
-}
-
-/** Envía la config de sesión al dispositivo vinculado */
-export async function sendSessionToDevice(
-  code: string,
-  config: SessionConfig,
-  patient: Patient,
-  sessionId: string
-) {
-  // Escribe en sesion_activa (Godot lee esto) y actualiza el dispositivo
-  await publishActiveSession(config, patient, sessionId);
-  return updateDoc(doc(db, COL_DEVICES, code), {
-    status:    "session_ready",
-    sessionId,
-    sentAt:    serverTimestamp(),
   });
 }
 

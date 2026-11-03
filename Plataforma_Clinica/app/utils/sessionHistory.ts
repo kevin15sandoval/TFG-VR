@@ -26,7 +26,7 @@
 //   4. Sin fromVR, sin sessionId, sin unidad (sesión creada por la web o por el
 //      seed): `duration` en MINUTOS. Demostrado por el origen: App.tsx
 //      handleSaveSession guarda lastConfig.duration, elegido entre
-//      DURATIONS=[1,3,5,10] (constants.ts:29) y db.ts publishActiveSession lo
+//      DURATIONS=[1,3,5,10] (constants.ts:29) y (antes db.ts publishActiveSession, retirada; hoy sessionPublish.ts) lo
 //      multiplica por 60 para Godot ("config.duration * 60"); seed.mjs usa 3/5/10.
 //      Los documentos de Godot siempre llevan sessionId (firebase_manager.gd:242),
 //      así que su ausencia identifica el origen web/seed. Es una inferencia por

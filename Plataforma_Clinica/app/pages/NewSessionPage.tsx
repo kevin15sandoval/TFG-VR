@@ -10,7 +10,7 @@ import {
   MINIGAMES, GAME_CONFIG_FIELDS
 } from "../config/gameConfig";
 import {
-  SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS
+  SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS, ALTURA_EN_CONTRATO
 } from "../constants";
 import {
   DEFAULT_CONFIG,
@@ -210,7 +210,7 @@ export function NewSessionPage({
               }
               
               // Altura de objetivos (solo para juegos de alcance)
-              if (gameConfig.heightMode) {
+              if (ALTURA_EN_CONTRATO && gameConfig.heightMode) {
                 fields.push({
                   key: "heightMode" as const,
                   label: "Altura de objetivos",
@@ -309,7 +309,7 @@ export function NewSessionPage({
                     summaryItems.push(["Duración", `${config.duration} min`]);
                     if (gameConfig.therapySide) summaryItems.push(["Lado", config.therapySide]);
                     summaryItems.push(["Dificultad", config.difficulty]);
-                    if (gameConfig.heightMode) summaryItems.push(["Altura", config.heightMode]);
+                    if (ALTURA_EN_CONTRATO && gameConfig.heightMode) summaryItems.push(["Altura", config.heightMode]);
                     if (gameConfig.sessionType) summaryItems.push(["Tipo", config.sessionType]);
                     
                     return summaryItems.map(([l, v]) => (

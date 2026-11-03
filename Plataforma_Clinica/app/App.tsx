@@ -22,8 +22,8 @@ import type { Patient, SessionRecord, SessionConfig, Screen } from "./types";
 import {
   subscribePatients, subscribeSessions,
   addPatient, updatePatient, archivePatient, deactivatePatient, reactivatePatient,
-  updateSession, publishActiveSession,
-  createDeviceLink, subscribeDeviceLink, sendSessionToDevice, db,
+  updateSession,
+  createDeviceLink, subscribeDeviceLink, db,
 } from "./db";
 import { collection, query, where, limit, onSnapshot } from "firebase/firestore";
 import { sinPropagar, crearGuardaEnCurso } from "./cardActions";
@@ -52,7 +52,7 @@ import {
   normalizeAll, sumDuration, formatTotalDuration, durationNotice, originLabel, formatRawDuration,
   type HistoryRange,
 } from "./utils/sessionHistory";
-import { AVATAR_COLORS, SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS } from "./constants";
+import { AVATAR_COLORS, SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS, ALTURA_EN_CONTRATO } from "./constants";
 import { GAME_CONFIG_FIELDS, getGameConfig, getGameInfo } from "./config/gameConfig";
 import { AvatarIcon, Badge, ProgressBar } from "./components/shared";
 
@@ -1286,7 +1286,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
               }
               
               // Altura de objetivos (solo para juegos de alcance)
-              if (gameConfig.heightMode) {
+              if (ALTURA_EN_CONTRATO && gameConfig.heightMode) {
                 fields.push({
                   key: "heightMode" as const,
                   label: "Altura de objetivos",
@@ -1385,7 +1385,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
                     summaryItems.push(["Duración", `${config.duration} min`]);
                     if (gameConfig.therapySide) summaryItems.push(["Lado", config.therapySide]);
                     summaryItems.push(["Dificultad", config.difficulty]);
-                    if (gameConfig.heightMode) summaryItems.push(["Altura", config.heightMode]);
+                    if (ALTURA_EN_CONTRATO && gameConfig.heightMode) summaryItems.push(["Altura", config.heightMode]);
                     if (gameConfig.sessionType) summaryItems.push(["Tipo", config.sessionType]);
                     
                     return summaryItems.map(([l, v]) => (
@@ -2827,11 +2827,27 @@ export default function App({ user }: { user: FirebaseUser }) {
   const botonMenu = useRef<HTMLButtonElement>(null);
   const menuEstabaAbierto = useRef(false);
   const cerrarMenu = useCallback(() => setMenuOpen(false), []);
+  const contenidoPrincipal = useRef<HTMLElement>(null);
   // Al cerrar el menú el foco vuelve al botón que lo abrió (teclado y lectores de pantalla).
   useEffect(() => {
     if (menuEstabaAbierto.current && !menuOpen) botonMenu.current?.focus();
     menuEstabaAbierto.current = menuOpen;
   }, [menuOpen]);
+  // Con el menú abierto el contenido queda INERTE: Tab no puede alcanzar lo que tapa el fondo y los lectores de pantalla lo ignoran.
+  // (`inert` se pone por atributo: React 18 no lo admite como propiedad booleana.)
+  useEffect(() => {
+    const el = contenidoPrincipal.current;
+    if (!el) return;
+    if (menuOpen) el.setAttribute("inert", ""); else el.removeAttribute("inert");
+    return () => el.removeAttribute("inert");
+  }, [menuOpen]);
+  // Si la ventana pasa a escritorio (>= lg) el menú plegable deja de existir: se cierra para no dejar el contenido inerte.
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const alCambiar = () => { if (mq.matches) setMenuOpen(false); };
+    mq.addEventListener("change", alCambiar);
+    return () => mq.removeEventListener("change", alCambiar);
+  }, []);
   const [profilePatient, setProfilePatient] = useState<Patient | null>(null);
   const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(null);
   const [selectedGameSpec, setSelectedGameSpec] = useState<string | null>(null);
@@ -3023,7 +3039,7 @@ export default function App({ user }: { user: FirebaseUser }) {
       <Sidebar current={screen} onNavigate={(s) => { setMenuOpen(false); navigate(s); }} activeCount={activeCount} user={user} onLogout={logout}
         open={menuOpen} onClose={cerrarMenu} />
 
-      <main className="flex-1 min-w-0 overflow-y-auto min-h-screen relative">
+      <main ref={contenidoPrincipal} className="flex-1 min-w-0 overflow-y-auto min-h-screen relative">
         {/* Barra superior solo en pantallas pequeñas: abre el menú */}
         <header className="lg:hidden flex items-center gap-3 px-4 h-14 bg-[#0C1B3A] text-white">
           <button ref={botonMenu} type="button" onClick={() => setMenuOpen(true)} aria-label="Abrir menú" aria-expanded={menuOpen} aria-controls="menu-principal"
