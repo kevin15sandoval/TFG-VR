@@ -2829,6 +2829,9 @@ export default function App({ user }: { user: FirebaseUser }) {
   const cerrarMenu = useCallback(() => setMenuOpen(false), []);
   const contenidoPrincipal = useRef<HTMLElement>(null);
   // Al cerrar el menú el foco vuelve al botón que lo abrió (teclado y lectores de pantalla).
+  // OJO: el botón está dentro de <main>, que es inerte mientras el menú está abierto. Este focus() solo funciona porque React ejecuta
+  // el cleanup del efecto de `inert` (más abajo) ANTES que el cuerpo de este efecto. Si se reordena o se cambia ese cleanup, hay
+  // que diferir el foco (queueMicrotask). Lo vigila visual-responsive.mjs («el foco vuelve a Abrir menú»).
   useEffect(() => {
     if (menuEstabaAbierto.current && !menuOpen) botonMenu.current?.focus();
     menuEstabaAbierto.current = menuOpen;
