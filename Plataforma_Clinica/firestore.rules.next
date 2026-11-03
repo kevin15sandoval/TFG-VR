@@ -381,18 +381,33 @@ service cloud.firestore {
               'totalGems', 'avgTimePerGem', 'totalMovements', 'movementsSummary', 'zonesWorked'];
     }
 
+    // Contratos v2 (PROPUESTA, no desplegada). OBLIGATORIAS = hasAll; OPCIONALES = solo si el juego las midió (nunca un 0 supuesto).
+    // Vault: contadores de EVENTOS REALES por tipo de laser (presentados y toques); no son medidas clinicas validadas.
     function clavesVault() {
-      return ['completion_percentage', 'panels_collected', 'total_panels', 'laser_hits', 'avg_time_per_panel',
-              'vertical_range_meters', 'crosses_midline', 'motor_control_score', 'planning_score',
-              'spatial_awareness_score'];
+      return ['lasers_dodged', 'laser_hits', 'lasers_total',
+              'presented_h_high', 'presented_h_mid', 'presented_h_low', 'presented_v_left', 'presented_v_right', 'presented_diag',
+              'hits_h_high', 'hits_h_mid', 'hits_h_low', 'hits_v_left', 'hits_v_right', 'hits_diag'];
     }
 
+    function clavesVaultOpc() {
+      return ['dodge_rate_percentage', 'idx_motor_control'];
+    }
+
+    // City: claves planas. idx_* = indices INTERNOS del juego (formulas del propio juego), no escalas clinicas validadas.
     function clavesCity() {
-      return ['accuracy', 'completion_percentage', 'targets_collected', 'total_targets', 'sequence_errors',
-              'left_side_targets', 'right_side_targets', 'asymmetry_percentage', 'neglect_score',
-              'avg_reaction_time', 'cervical_rom_left', 'cervical_rom_right', 'cervical_rom_extension',
-              'cervical_rom_flexion', 'cervical_rom_total', 'spatial_awareness', 'orientation',
-              'processing_speed', 'cervical_mobility', 'visual_search_efficiency'];
+      return ['targets_collected', 'total_targets', 'sequence_errors', 'left_side_targets', 'right_side_targets',
+              'completion_percentage'];
+    }
+
+    function clavesCityOpc() {
+      return ['accuracy', 'asymmetry_percentage', 'avg_target_interval', 'left_avg_interval', 'right_avg_interval',
+              'cervical_rom_left', 'cervical_rom_right', 'cervical_rom_extension', 'cervical_rom_flexion',
+              'idx_spatial_awareness', 'idx_orientation', 'idx_cervical_mobility', 'idx_visual_search'];
+    }
+
+    // Campo opcional k de d: ausente o dentro de [lo, hi]. Presente con tipo incorrecto => error de evaluacion => denegado.
+    function opt(d, k, lo, hi) {
+      return !(k in d) || (d[k] >= lo && d[k] <= hi);
     }
 
     function clavesLuggage() {
@@ -423,31 +438,32 @@ service cloud.firestore {
 
     function vaultOk(d) {
       return d.keys().hasAll(clavesVault())
-        && d.completion_percentage >= 0 && d.completion_percentage <= 100
-        && d.panels_collected >= 0 && d.panels_collected <= 10000 && d.total_panels >= 0 && d.total_panels <= 10000
-        && d.laser_hits >= 0 && d.laser_hits <= 100000 && d.avg_time_per_panel >= 0 && d.avg_time_per_panel <= 3600
-        && d.vertical_range_meters >= 0 && d.vertical_range_meters <= 10
-        && d.crosses_midline >= 0 && d.crosses_midline <= 100000
-        && d.motor_control_score >= 0 && d.motor_control_score <= 100
-        && d.planning_score >= 0 && d.planning_score <= 100
-        && d.spatial_awareness_score >= 0 && d.spatial_awareness_score <= 100;
+        && d.lasers_dodged >= 0 && d.lasers_dodged <= 100000 && d.laser_hits >= 0 && d.laser_hits <= 100000
+        && d.lasers_total == d.lasers_dodged + d.laser_hits
+        && d.presented_h_high >= 0 && d.presented_h_high <= 100000 && d.presented_h_mid >= 0 && d.presented_h_mid <= 100000
+        && d.presented_h_low >= 0 && d.presented_h_low <= 100000 && d.presented_v_left >= 0 && d.presented_v_left <= 100000
+        && d.presented_v_right >= 0 && d.presented_v_right <= 100000 && d.presented_diag >= 0 && d.presented_diag <= 100000
+        && d.hits_h_high >= 0 && d.hits_h_high <= d.presented_h_high && d.hits_h_mid >= 0 && d.hits_h_mid <= d.presented_h_mid
+        && d.hits_h_low >= 0 && d.hits_h_low <= d.presented_h_low && d.hits_v_left >= 0 && d.hits_v_left <= d.presented_v_left
+        && d.hits_v_right >= 0 && d.hits_v_right <= d.presented_v_right && d.hits_diag >= 0 && d.hits_diag <= d.presented_diag
+        // coherencia: los toques por tipo suman los toques; lo presentado >= lo resuelto (puede haber laseres en vuelo al terminar)
+        && d.hits_h_high + d.hits_h_mid + d.hits_h_low + d.hits_v_left + d.hits_v_right + d.hits_diag == d.laser_hits
+        && d.presented_h_high + d.presented_h_mid + d.presented_h_low + d.presented_v_left + d.presented_v_right + d.presented_diag >= d.lasers_total
+        && opt(d, 'dodge_rate_percentage', 0, 100) && opt(d, 'idx_motor_control', 0, 100);
     }
 
     function cityOk(d) {
       return d.keys().hasAll(clavesCity())
-        && d.accuracy >= 0 && d.accuracy <= 100 && d.completion_percentage >= 0 && d.completion_percentage <= 100
-        && d.targets_collected >= 0 && d.targets_collected <= 10000 && d.total_targets >= 0 && d.total_targets <= 10000
+        && d.targets_collected >= 0 && d.targets_collected <= d.total_targets && d.total_targets <= 10000
         && d.sequence_errors >= 0 && d.sequence_errors <= 100000
         && d.left_side_targets >= 0 && d.left_side_targets <= 10000 && d.right_side_targets >= 0 && d.right_side_targets <= 10000
-        && d.asymmetry_percentage >= 0 && d.asymmetry_percentage <= 100 && d.neglect_score >= 0 && d.neglect_score <= 100
-        && d.avg_reaction_time >= 0 && d.avg_reaction_time <= 3600
-        && d.cervical_rom_left >= -360 && d.cervical_rom_left <= 360 && d.cervical_rom_right >= -360 && d.cervical_rom_right <= 360
-        && d.cervical_rom_extension >= -360 && d.cervical_rom_extension <= 360
-        && d.cervical_rom_flexion >= -360 && d.cervical_rom_flexion <= 360
-        && d.cervical_rom_total >= -1440 && d.cervical_rom_total <= 1440
-        && d.spatial_awareness >= 0 && d.spatial_awareness <= 100 && d.orientation >= 0 && d.orientation <= 100
-        && d.processing_speed >= 0 && d.processing_speed <= 100 && d.cervical_mobility >= 0 && d.cervical_mobility <= 100
-        && d.visual_search_efficiency >= 0 && d.visual_search_efficiency <= 100;
+        && d.completion_percentage >= 0 && d.completion_percentage <= 100
+        && opt(d, 'accuracy', 0, 100) && opt(d, 'asymmetry_percentage', 0, 100)
+        && opt(d, 'avg_target_interval', 0, 3600) && opt(d, 'left_avg_interval', 0, 3600) && opt(d, 'right_avg_interval', 0, 3600)
+        && opt(d, 'cervical_rom_left', 0, 360) && opt(d, 'cervical_rom_right', 0, 360)
+        && opt(d, 'cervical_rom_extension', 0, 360) && opt(d, 'cervical_rom_flexion', 0, 360)
+        && opt(d, 'idx_spatial_awareness', 0, 100) && opt(d, 'idx_orientation', 0, 100)
+        && opt(d, 'idx_cervical_mobility', 0, 100) && opt(d, 'idx_visual_search', 0, 100);
     }
 
     function luggageOk(d) {
@@ -490,8 +506,8 @@ service cloud.firestore {
 
     function resultadoPorJuegoOk(d) {
       return (d.gameId == 'gems' && d.keys().hasOnly(clavesComunesResultado().concat(clavesGems())) && gemsOk(d))
-        || (d.gameId == 'vault_escape' && d.keys().hasOnly(clavesComunesResultado().concat(clavesVault())) && vaultOk(d))
-        || (d.gameId == 'urban_attention_quest' && d.keys().hasOnly(clavesComunesResultado().concat(clavesCity())) && cityOk(d))
+        || (d.gameId == 'vault_escape' && d.keys().hasOnly(clavesComunesResultado().concat(clavesVault()).concat(clavesVaultOpc())) && vaultOk(d))
+        || (d.gameId == 'urban_attention_quest' && d.keys().hasOnly(clavesComunesResultado().concat(clavesCity()).concat(clavesCityOpc())) && cityOk(d))
         || (d.gameId == 'luggage_handler' && d.keys().hasOnly(clavesComunesResultado().concat(clavesLuggage())) && luggageOk(d));
     }
 

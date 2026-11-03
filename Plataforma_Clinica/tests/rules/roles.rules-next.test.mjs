@@ -147,17 +147,18 @@ const gems = (over = {}) => ({
   movementsSummary: [{ name: 'Alcance', completed: 5, avg_time_s: 1.5 }],
   zonesWorked: { Alto: 1, Medio: 2, Lateral: 3, Bajo: 4 }, ...over,
 });
+// Contratos v2 (feat/030): Vault = contadores de eventos por tipo de láser; City = claves planas con opcionales por medición.
 const vault = (over = {}) => ({
-  ...common('vault_escape'), completion_percentage: 50.5, panels_collected: 3, total_panels: 6, laser_hits: 2,
-  avg_time_per_panel: 4.2, vertical_range_meters: 1.2, crosses_midline: 3, motor_control_score: 70,
-  planning_score: 60, spatial_awareness_score: 50, ...over,
+  ...common('vault_escape'), lasers_dodged: 7, laser_hits: 3, lasers_total: 10,
+  presented_h_high: 3, presented_h_mid: 2, presented_h_low: 2, presented_v_left: 2, presented_v_right: 1, presented_diag: 1,
+  hits_h_high: 1, hits_h_mid: 1, hits_h_low: 0, hits_v_left: 1, hits_v_right: 0, hits_diag: 0,
+  dodge_rate_percentage: 70, idx_motor_control: 55, ...over,
 });
 const city = (over = {}) => ({
   ...common('urban_attention_quest'), accuracy: 70, completion_percentage: 70.0, targets_collected: 7, total_targets: 10,
-  sequence_errors: 1, left_side_targets: 3, right_side_targets: 4, asymmetry_percentage: 12.5, neglect_score: 3.1,
-  avg_reaction_time: 1.7, cervical_rom_left: 60.0, cervical_rom_right: 55.0, cervical_rom_extension: 30.0,
-  cervical_rom_flexion: 40.0, cervical_rom_total: 185.0, spatial_awareness: 60, orientation: 70, processing_speed: 55,
-  cervical_mobility: 65, visual_search_efficiency: 75, ...over,
+  sequence_errors: 1, left_side_targets: 3, right_side_targets: 4, asymmetry_percentage: 12.5,
+  avg_target_interval: 7.4, cervical_rom_left: 60.0, cervical_rom_right: 55.0, cervical_rom_extension: 30.0,
+  cervical_rom_flexion: 40.0, idx_spatial_awareness: 60, idx_orientation: 70, idx_cervical_mobility: 65, idx_visual_search: 75, ...over,
 });
 const luggage = (over = {}) => ({
   ...common('luggage_handler'), accuracy_percentage: 90.0, luggage_placed: 8, luggage_dropped: 1, luggage_wrong: 1,
