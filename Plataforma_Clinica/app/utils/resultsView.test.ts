@@ -166,3 +166,89 @@ test("isPatientMismatch", () => {
   assert.equal(isPatientMismatch({}, "p1"), true);
   assert.equal(isPatientMismatch({ patientId: "p2" }, null), false);
 });
+
+// ─── Contratos v2, parciales y tiempos ───────────────────────────────────────
+import { endReasonLabel, INTERNAL_INDEX_LABEL, LASER_TYPES } from "./resultsView.ts";
+
+test("Vault v2: eventos de láser, índices rotulados como internos, sin tiempo de reacción", () => {
+  const v = buildResultsView(godot({
+    gameId: "vault_escape", game: "Laser Limbo Escape", duration: 150, score: 60, status: "completed",
+    lasers_dodged: 7, laser_hits: 3, lasers_total: 10, dodge_rate_percentage: 70, idx_motor_control: 55, avg_laser_resolution_time: 2.4,
+    presented_h_high: 3, presented_h_mid: 2, presented_h_low: 2, presented_v_left: 2, presented_v_right: 1, presented_diag: 1,
+    hits_h_high: 1, hits_h_mid: 1, hits_h_low: 0, hits_v_left: 1, hits_v_right: 0, hits_diag: 0,
+  }));
+  assert.equal(v.gameKind, "vault");
+  assert.equal(m(v, "Láseres esquivados")?.value, "7");
+  assert.equal(m(v, "Tasa de esquiva")?.value, "70 %");
+  assert.equal(m(v, "Láser horizontal alto: contactos / presentados")?.value, "1 / 3");
+  assert.equal(LASER_TYPES.length, 6);
+  assert.equal(m(v, "Tiempo medio aparición → resolución del láser")?.value, "2.4 s");
+  const idx = v.metrics.find(x => x.label.startsWith(INTERNAL_INDEX_LABEL));
+  assert.ok(idx && idx.value === "55", "el índice lleva el rótulo de índice interno");
+  assert.ok(!JSON.stringify(v.metrics).toLowerCase().includes("reacción"), "no se habla de tiempo de reacción");
+  assert.ok(!v.metrics.some(x => x.label.startsWith("Paneles")), "sin métricas de paneles en v2");
+});
+
+test("Vault v2 sin opcionales: tasa y tiempo 'No disponible' (no se rellena con 0)", () => {
+  const v = buildResultsView(godot({
+    gameId: "vault_escape", game: "Laser Limbo Escape", duration: 60, score: 0,
+    lasers_dodged: 0, laser_hits: 0, lasers_total: 0,
+    presented_h_high: 0, presented_h_mid: 0, presented_h_low: 0, presented_v_left: 0, presented_v_right: 0, presented_diag: 0,
+    hits_h_high: 0, hits_h_mid: 0, hits_h_low: 0, hits_v_left: 0, hits_v_right: 0, hits_diag: 0,
+  }));
+  assert.equal(m(v, "Tasa de esquiva")?.value, NOT_AVAILABLE);
+  assert.equal(m(v, "Tiempo medio aparición → resolución del láser")?.available, false);
+  assert.equal(m(v, "Láseres esquivados")?.value, "0");
+});
+
+test("Vault antiguo (paneles) sigue mostrándose como antes", () => {
+  const v = buildResultsView(godot({ gameId: "vault_escape", game: "Vault", duration: 240, panels_collected: 2, total_panels: 5, laser_hits: 3 }));
+  assert.equal(m(v, "Paneles recogidos")?.value, "2 / 5");
+});
+
+test("City v2: precisión por eventos, intervalos identificados como tales, índices internos rotulados", () => {
+  const v = buildResultsView(godot({
+    gameId: "urban_attention_quest", game: "Urban", duration: 150, score: 120,
+    targets_collected: 8, total_targets: 12, sequence_errors: 2, left_side_targets: 5, right_side_targets: 3, completion_percentage: 66.6,
+    accuracy: 80, asymmetry_percentage: 25, avg_target_interval: 9.5, left_avg_interval: 8.1, right_avg_interval: 11.2,
+    cervical_rom_left: 40, cervical_rom_right: 35, cervical_rom_extension: 20, cervical_rom_flexion: 15, idx_orientation: 70,
+  }));
+  assert.equal(m(v, "Precisión (recogidas / recogidas + errores)")?.value, "80 %");
+  assert.equal(m(v, "Intervalo medio entre objetivos")?.value, "9.5 s");
+  assert.equal(m(v, "Giro cervical máx. izquierda")?.value, "40°");
+  assert.equal(m(v, INTERNAL_INDEX_LABEL + " de orientación")?.value, "70");
+  assert.equal(m(v, INTERNAL_INDEX_LABEL + " de movilidad cervical")?.available, false, "índice no enviado => No disponible");
+  const text = JSON.stringify(v.metrics).toLowerCase();
+  assert.ok(!text.includes("negligencia") && !text.includes("reacción"), "sin neglect ni tiempo de reacción");
+  assert.ok(!text.includes("total cervical") && !text.includes("rom total"), "sin rango cervical total");
+});
+
+test("Parcial: un resultado interrumpido se marca como parcial con su motivo y no como completado", () => {
+  const v = buildResultsView(godot({
+    gameId: "vault_escape", game: "Laser Limbo Escape", duration: 90, score: 10, status: "interrupted", endReason: "cancelada_por_web",
+    pausedSeconds: 45, lasers_dodged: 1, laser_hits: 0, lasers_total: 1,
+  }));
+  assert.equal(v.isPartial, true);
+  assert.equal(v.headline, "Sesión interrumpida");
+  assert.equal(v.endReasonLabel, "Cancelada por el profesional");
+  assert.ok(!v.headline.toLowerCase().includes("completada"));
+});
+
+test("Tiempos: duration es el activo; pausedSeconds se muestra aparte y solo si consta", () => {
+  const con = buildResultsView(godot({ gameId: "gems", game: "Gemas", duration: 180, score: 10, pausedSeconds: 120 }));
+  assert.equal(con.durationLabel, "3 min");
+  assert.equal(con.pausedLabel, "2 min");
+  const sin = buildResultsView(godot({ gameId: "gems", game: "Gemas", duration: 180, score: 10 }));
+  assert.equal(sin.pausedLabel, null, "sin pausedSeconds no se inventa un 0");
+  const cero = buildResultsView(godot({ gameId: "gems", game: "Gemas", duration: 180, score: 10, pausedSeconds: 0 }));
+  assert.notEqual(cero.pausedLabel, null, "0 declarado es un valor legítimo");
+  const neg = buildResultsView(godot({ gameId: "gems", game: "Gemas", duration: 180, score: 10, pausedSeconds: -5 }));
+  assert.equal(neg.pausedLabel, null);
+});
+
+test("endReason desconocido o ausente no produce etiqueta", () => {
+  assert.equal(endReasonLabel(undefined), null);
+  assert.equal(endReasonLabel("otro"), null);
+  assert.ok(endReasonLabel("reinicio")?.includes("parcial"));
+  assert.ok(endReasonLabel("abandono")?.includes("paciente"));
+});

@@ -373,7 +373,8 @@ service cloud.firestore {
     // ------------------------------------------------------------------ sesiones (resultados)
     function clavesComunesResultado() {
       return ['patientId', 'sessionId', 'deviceUid', 'gameId', 'game', 'date', 'duration', 'score',
-              'side', 'difficulty', 'sessionType', 'fromVR', 'notes', 'createdAt', 'status', 'durationUnit', 'patientAlias'];
+              'side', 'difficulty', 'sessionType', 'fromVR', 'notes', 'createdAt', 'status', 'durationUnit', 'patientAlias',
+              'pausedSeconds', 'endReason'];
     }
 
     function clavesGems() {
@@ -390,7 +391,7 @@ service cloud.firestore {
     }
 
     function clavesVaultOpc() {
-      return ['dodge_rate_percentage', 'idx_motor_control'];
+      return ['dodge_rate_percentage', 'idx_motor_control', 'avg_laser_resolution_time'];
     }
 
     // City: claves planas. idx_* = indices INTERNOS del juego (formulas del propio juego), no escalas clinicas validadas.
@@ -449,7 +450,9 @@ service cloud.firestore {
         // coherencia: los toques por tipo suman los toques; lo presentado >= lo resuelto (puede haber laseres en vuelo al terminar)
         && d.hits_h_high + d.hits_h_mid + d.hits_h_low + d.hits_v_left + d.hits_v_right + d.hits_diag == d.laser_hits
         && d.presented_h_high + d.presented_h_mid + d.presented_h_low + d.presented_v_left + d.presented_v_right + d.presented_diag >= d.lasers_total
-        && opt(d, 'dodge_rate_percentage', 0, 100) && opt(d, 'idx_motor_control', 0, 100);
+        && opt(d, 'dodge_rate_percentage', 0, 100) && opt(d, 'idx_motor_control', 0, 100)
+        // tiempo medio entre la aparicion y la resolucion (esquiva o contacto) del MISMO laser; no es tiempo de reaccion
+        && opt(d, 'avg_laser_resolution_time', 0, 3600);
     }
 
     function cityOk(d) {
@@ -501,7 +504,13 @@ service cloud.firestore {
         && (!('fromVR' in d) || d.fromVR == true)
         // Texto libre prohibido desde la gafa: notes solo puede ir vacío.
         && (!('notes' in d) || d.notes == '')
-        && (!('createdAt' in d) || d.createdAt == request.time);
+        && (!('createdAt' in d) || d.createdAt == request.time)
+        // OPCIONALES de tiempos y fin. pausedSeconds = segundos realmente pausados (paciente + visor sin foco); duration es el
+        // tiempo ACTIVO, asi que el total transcurrido sale del registro (finalizadaEn - iniciadaEn). endReason solo tiene
+        // sentido en un resultado interrumpido; su coherencia con el motivo del registro se comprueba en sesionActivaVigente.
+        && (!('pausedSeconds' in d) || (d.pausedSeconds is int && d.pausedSeconds >= 0 && d.pausedSeconds <= 86400))
+        && (!('endReason' in d) || (d.status == 'interrupted'
+              && d.endReason in ['cancelada_por_web', 'abandono', 'reinicio', 'error', 'sin_respuesta']));
     }
 
     function resultadoPorJuegoOk(d) {
@@ -529,6 +538,9 @@ service cloud.firestore {
       return disp(request.auth.uid).estado == 'vinculado'
         && r.patientId == d.patientId && r.patientAlias == d.patientAlias && r.gameId == d.gameId
         && a.resultadoEn == request.time
+        // endReason (si viene) debe coincidir con el motivo con que se cierra el registro; en el camino tardio el registro
+        // conserva 'sin_respuesta' y la Quest declara el motivo real de su interrupcion.
+        && (!('endReason' in d) || d.endReason == a.motivo || a.motivo == 'sin_respuesta')
         && request.time < r.iniciadaEn + duration.value(r.duration + 86400, 's')
         && ((r.status in ['running', 'cancel_requested'] && a.status == d.status)
             || (r.status == 'interrupted' && r.motivo == 'sin_respuesta' && a.status == 'interrupted' && a.tardio == true));
