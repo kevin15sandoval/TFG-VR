@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import {
   ArrowLeft, User, Calendar, Activity, TrendingUp, PlayCircle,
-  Pencil, Trash2, Eye, Download, BarChart3, Award, Target,
+  Pencil, Archive, Eye, Download, BarChart3, Award, Target,
   Clock, Zap, CheckCircle
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
@@ -11,6 +11,8 @@ import { cx, formatDate } from "../utils/helpers";
 import { AVATAR_COLORS } from "../constants";
 import { MINIGAMES } from "../config/gameConfig";
 import { generatePatientReport } from "../pdfReport";
+import { sesionesDePaciente, pacienteArchivado } from "../patientIdentity";
+import { normalizeSession, sumDuration, formatTotalDuration, durationNotice, formatRawDuration } from "../utils/sessionHistory";
 
 interface PatientProfilePageProps {
   patient: Patient;
@@ -18,7 +20,7 @@ interface PatientProfilePageProps {
   onBack: () => void;
   onStartSession: (p: Patient) => void;
   onEdit: () => void;
-  onDelete: () => void;
+  onArchive: () => void;   // archivado lógico (PR5c-3c): conserva el historial
   onUpdateSessionNotes: (sessionId: string, notes: string) => void;
   onViewSessionDetail: (session: SessionRecord) => void;
 }
@@ -29,31 +31,33 @@ export function PatientProfilePage({
   onBack,
   onStartSession,
   onEdit,
-  onDelete,
+  onArchive,
   onViewSessionDetail,
 }: PatientProfilePageProps) {
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
+  const archivado = pacienteArchivado(patient);
 
   // Filtrar sesiones del paciente
-  const patientSessions = sessions.filter(s => s.patientId === patient.id);
+  const patientSessions = sesionesDePaciente(sessions, patient.id); // excluye las de identidad ambigua
 
   // Calcular estadísticas
   const stats = useMemo(() => {
     const total = patientSessions.length;
-    if (total === 0) return { total: 0, avgScore: 0, avgAccuracy: 0, totalTime: 0, lastSession: null };
+    if (total === 0) return { total: 0, avgScore: 0, avgAccuracy: 0, totalTime: formatTotalDuration(0), totalTimeNotice: "", lastSession: null };
 
     const scores = patientSessions.map(s => s.score || 0);
     const accuracies = patientSessions.map(s => s.accuracy || 0);
-    const durations = patientSessions.map(s => s.duration || 0);
     
     const avgScore = Math.round(scores.reduce((a, b) => a + b, 0) / total);
     const avgAccuracy = Math.round(accuracies.reduce((a, b) => a + b, 0) / total);
-    const totalTime = durations.reduce((a, b) => a + b, 0);
+    const totalDur = sumDuration(patientSessions.map(s => normalizeSession(s as unknown as Record<string, unknown>)));
+    const totalTime = formatTotalDuration(totalDur.seconds);
+    const totalTimeNotice = durationNotice(totalDur);
     const lastSession = patientSessions.sort((a, b) => 
       new Date(b.date).getTime() - new Date(a.date).getTime()
     )[0];
 
-    return { total, avgScore, avgAccuracy, totalTime, lastSession };
+    return { total, avgScore, avgAccuracy, totalTime, totalTimeNotice, lastSession };
   }, [patientSessions]);
 
   // Datos para gráfico de evolución
@@ -85,9 +89,9 @@ export function PatientProfilePage({
     generatePatientReport(patient, patientSessions);
   }
 
-  function handleDelete() {
-    onDelete();
-    setShowDeleteConfirm(false);
+  function handleArchive() {
+    onArchive();
+    setShowArchiveConfirm(false);
   }
 
   const avatarColor = AVATAR_COLORS[patient.colorIdx % AVATAR_COLORS.length];
@@ -116,7 +120,7 @@ export function PatientProfilePage({
             <div className="flex items-start justify-between mb-4">
               <AvatarIcon initials={patient.initials} color={avatarColor} size="lg" />
               <Badge variant={patient.status === "activo" ? "success" : "default"}>
-                {patient.status === "activo" ? "Activo" : "Inactivo"}
+                {patient.status === "activo" ? "Activo" : archivado ? "Archivado" : "Inactivo"}
               </Badge>
             </div>
             <h2 className="text-xl font-bold text-slate-800 mb-1">{patient.name}</h2>
@@ -146,6 +150,11 @@ export function PatientProfilePage({
                 <p className="text-sm text-slate-600">{patient.notes}</p>
               </div>
             )}
+            {archivado ? (
+              <p className="text-xs text-slate-500 bg-slate-50 rounded-lg p-3">
+                Paciente archivado: su historial y sus resultados se conservan, pero no puede recibir sesiones nuevas ni editarse.
+              </p>
+            ) : (
             <div className="flex gap-2">
               <button
                 onClick={onEdit}
@@ -154,12 +163,15 @@ export function PatientProfilePage({
                 <Pencil size={14} /> Editar
               </button>
               <button
-                onClick={() => setShowDeleteConfirm(true)}
-                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-rose-200 text-sm font-medium text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
+                onClick={() => setShowArchiveConfirm(true)}
+                disabled={pacienteArchivado(patient)}
+                title={pacienteArchivado(patient) ? "El paciente ya está archivado" : "Archivar paciente"}
+                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-rose-200 text-sm font-medium text-rose-600 hover:bg-rose-50 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <Trash2 size={14} /> Eliminar
+                <Archive size={14} /> Archivar
               </button>
             </div>
+            )}
           </Card>
 
           {/* Estadísticas generales */}
@@ -182,8 +194,9 @@ export function PatientProfilePage({
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-xs text-slate-500">Tiempo total</span>
-                <span className="text-lg font-bold text-violet-600 font-mono">{stats.totalTime} min</span>
+                <span className="text-lg font-bold text-violet-600 font-mono">{stats.totalTime}</span>
               </div>
+              {stats.totalTimeNotice && <p className="text-[10px] text-amber-700 text-right">{stats.totalTimeNotice}</p>}
             </div>
           </Card>
 
@@ -213,12 +226,14 @@ export function PatientProfilePage({
 
           {/* Acciones rápidas */}
           <div className="space-y-2">
+            {!archivado && (
             <button
               onClick={() => onStartSession(patient)}
               className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-md shadow-blue-200 transition-all cursor-pointer"
             >
               <PlayCircle size={15} /> Nueva Sesión
             </button>
+            )}
             <button
               onClick={handleDownloadReport}
               className="w-full flex items-center justify-center gap-2 border border-slate-200 hover:bg-slate-50 text-slate-600 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer"
@@ -300,12 +315,14 @@ export function PatientProfilePage({
             {patientSessions.length === 0 ? (
               <div className="text-center py-8">
                 <p className="text-sm text-slate-400 mb-4">Este paciente no tiene sesiones registradas aún</p>
+                {!archivado && (
                 <button
                   onClick={() => onStartSession(patient)}
                   className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer"
                 >
                   <PlayCircle size={14} /> Iniciar Primera Sesión
                 </button>
+                )}
               </div>
             ) : (
               <div className="space-y-2 max-h-96 overflow-y-auto">
@@ -329,7 +346,7 @@ export function PatientProfilePage({
                               <CheckCircle size={12} className="text-emerald-500" />
                             )}
                           </div>
-                          <p className="text-xs text-slate-400">{formatDate(session.date)} · {session.duration} min</p>
+                          <p className="text-xs text-slate-400">{formatDate(session.date)} · {formatRawDuration(session)}</p>
                         </div>
                         <div className="text-right">
                           <div className="text-sm font-bold text-blue-600 font-mono">{session.score || 0}</div>
@@ -345,31 +362,31 @@ export function PatientProfilePage({
         </div>
       </div>
 
-      {/* Confirm Delete Modal */}
-      {showDeleteConfirm && (
+      {/* Confirmar archivado */}
+      {showArchiveConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
             <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4">
-              <Trash2 size={20} className="text-rose-500" />
+              <Archive size={20} className="text-rose-500" />
             </div>
             <h3 className="text-base font-bold text-slate-800 text-center mb-2">
-              ¿Eliminar paciente?
+              ¿Archivar paciente?
             </h3>
             <p className="text-sm text-slate-500 text-center mb-6">
-              Se eliminarán también todas sus {stats.total} sesiones. Esta acción no se puede deshacer.
+              Sus {stats.total} sesiones y resultados se conservan, pero el paciente no podrá recibir sesiones nuevas ni editarse. Esta acción no se puede deshacer desde la plataforma.
             </p>
             <div className="flex gap-3">
               <button
-                onClick={() => setShowDeleteConfirm(false)}
+                onClick={() => setShowArchiveConfirm(false)}
                 className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer transition-all"
               >
                 Cancelar
               </button>
               <button
-                onClick={handleDelete}
+                onClick={handleArchive}
                 className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold cursor-pointer transition-all"
               >
-                Eliminar
+                Archivar
               </button>
             </div>
           </div>

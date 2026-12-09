@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, Users, PlayCircle, Gamepad2, History,
@@ -7,11 +7,12 @@ import {
   ChevronRight, ArrowRight, RotateCcw, Headset, Activity,
   Calendar, Download, Filter, Target, Trophy, User,
   BarChart3, Gem, ArrowLeft, Zap, Layers, Crosshair,
-  Pencil, Trash2, X, Save, Bell, Monitor, Lock, ChevronDown,
-  Loader2, LogOut,
+  Pencil, Trash2, Archive, X, Save, Bell, Monitor, Lock, ChevronDown,
+  Loader2, LogOut, Menu,
 } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { logout } from "./auth";
+import { pacienteArchivado, reescribirSesiones, sesionesDePaciente, contarSesionesAmbiguas, TEXTO_SESION_AMBIGUA } from "./patientIdentity";
 import {
   LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -20,11 +21,15 @@ import { generatePatientReport } from "./pdfReport";
 import type { Patient, SessionRecord, SessionConfig, Screen } from "./types";
 import {
   subscribePatients, subscribeSessions,
-  addPatient, updatePatient, deletePatient,
-  addSession, updateSession, publishActiveSession,
-  createDeviceLink, subscribeDeviceLink, sendSessionToDevice, db,
+  addPatient, updatePatient, archivePatient, deactivatePatient, reactivatePatient,
+  updateSession,
+  createDeviceLink, subscribeDeviceLink, db,
 } from "./db";
 import { collection, query, where, limit, onSnapshot } from "firebase/firestore";
+import { sinPropagar, crearGuardaEnCurso } from "./cardActions";
+
+// INC-02: evita el doble envío de «Archivar» (una segunda petición con el mismo id mientras la primera sigue en curso se ignora).
+const guardaArchivado = crearGuardaEnCurso();
 
 // ═══════════════════════════════════════════════════════════════════════════
 // IMPORTS MODULARIZADOS
@@ -32,16 +37,24 @@ import { collection, query, where, limit, onSnapshot } from "firebase/firestore"
 
 import { ConnectDevicePage } from "./pages/ConnectDevicePage";
 import { ResultsPage } from "./pages/ResultsPage.tsx";
+import type { ResultsTarget } from "./utils/resultsView";
 import { GameSpecPage } from "./pages/GameSpecPage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { PatientProfilePage } from "./pages/PatientProfilePage";
+import { DevicesPage } from "./pages/DevicesPage";
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { cx, getInitials, formatDate } from "./utils/helpers";
-import { AVATAR_COLORS, SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS } from "./constants";
-import { MINIGAMES, GAME_CONFIG_FIELDS, getGameConfig, getGameInfo } from "./config/gameConfig";
-import { usePagination } from "./hooks/usePagination";
-import { AvatarIcon, Badge, Card, Modal, ProgressBar } from "./components/shared";
+import { cx, getInitials } from "./utils/helpers";
+import {
+  normalizeDuration, normalizeSession,
+  selectPatientSessions, filterByRange, computeStats, buildChartData,
+  resolveActivePatientId, deriveHistoryStatus, formatDuration, qualityLabel,
+  normalizeAll, sumDuration, formatTotalDuration, durationNotice, originLabel, formatRawDuration,
+  type HistoryRange,
+} from "./utils/sessionHistory";
+import { AVATAR_COLORS, SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS, ALTURA_EN_CONTRATO } from "./constants";
+import { GAME_CONFIG_FIELDS, getGameConfig, getGameInfo } from "./config/gameConfig";
+import { AvatarIcon, Badge, ProgressBar } from "./components/shared";
 
 // ─── TIPOS — importados desde ./types ─────────────────────────────────────────
 // Patient, SessionRecord, SessionConfig, Screen
@@ -509,16 +522,19 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function ConfirmDialog({ message, onConfirm, onCancel }: { message: string; onConfirm: () => void; onCancel: () => void }) {
+function ConfirmDialog({ message, onConfirm, onCancel, title = "¿Confirmar eliminación?", confirmLabel = "Eliminar", icon = "trash" }: {
+  message: string; onConfirm: () => void; onCancel: () => void;
+  title?: string; confirmLabel?: string; icon?: "trash" | "archive";
+}) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
-        <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4"><Trash2 size={20} className="text-rose-500" /></div>
-        <h3 className="text-base font-bold text-slate-800 text-center mb-2">¿Confirmar eliminación?</h3>
+        <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4">{icon === "archive" ? <Archive size={20} className="text-rose-500" /> : <Trash2 size={20} className="text-rose-500" />}</div>
+        <h3 className="text-base font-bold text-slate-800 text-center mb-2">{title}</h3>
         <p className="text-sm text-slate-500 text-center mb-6">{message}</p>
         <div className="flex gap-3">
           <button onClick={onCancel} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer transition-all">Cancelar</button>
-          <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold cursor-pointer transition-all">Eliminar</button>
+          <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold cursor-pointer transition-all">{confirmLabel}</button>
         </div>
       </div>
     </div>
@@ -530,14 +546,13 @@ function ConfirmDialog({ message, onConfirm, onCancel }: { message: string; onCo
 function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
   initial?: Partial<Patient>;
   usedColorIdxs: number[];
-  onSave: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
+  onSave: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [age, setAge] = useState(String(initial?.age ?? ""));
   const [affectedSide, setAffectedSide] = useState(initial?.affectedSide ?? "Izquierdo");
   const [diagnosis, setDiagnosis] = useState(initial?.diagnosis ?? DIAGNOSES[0]);
-  const [status, setStatus] = useState<"activo" | "inactivo">(initial?.status ?? "activo");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -560,7 +575,7 @@ function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
     const e = validate();
     if (Object.keys(e).length) { setErrors(e); return; }
     const initials = getInitials(name);
-    onSave({ name: name.trim(), initials, age: parseInt(age), affectedSide, diagnosis, status, colorIdx: initial?.colorIdx ?? nextColor, notes });
+    onSave({ name: name.trim(), initials, age: parseInt(age), affectedSide, diagnosis, colorIdx: initial?.colorIdx ?? nextColor, notes });
     onClose();
   }
 
@@ -579,10 +594,10 @@ function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
         </div>
         <div>
           <label className="text-xs font-semibold text-slate-500 mb-1 block">Estado</label>
-          <select value={status} onChange={e => setStatus(e.target.value as "activo" | "inactivo")} className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 bg-white cursor-pointer transition-all">
-            <option value="activo">Activo</option>
-            <option value="inactivo">Inactivo</option>
-          </select>
+          {/* Fase 5: el estado NO se edita aquí. Desactivar cancela sesiones pendientes y se hace desde la lista (botones de la tarjeta). */}
+          <div className="w-full px-3 py-2.5 rounded-xl border border-slate-100 bg-slate-50 text-sm text-slate-500" title="Se cambia con Desactivar / Reactivar en la lista de pacientes">
+            {initial?.status === "inactivo" ? "Inactivo" : "Activo"}
+          </div>
         </div>
       </div>
       <div>
@@ -619,15 +634,32 @@ const NAV = [
   { id: "new-session", label: "Nueva sesión", Icon: PlayCircle },
   { id: "minigames", label: "Minijuegos", Icon: Gamepad2 },
   { id: "history", label: "Historial", Icon: History },
+  { id: "devices", label: "Dispositivos VR", Icon: Headset },
   { id: "settings", label: "Configuración", Icon: Settings },
 ] as const;
 
-function Sidebar({ current, onNavigate, activeCount, user, onLogout }: {
+// Navegación principal. A partir de `lg` (1024 px) es la barra lateral fija de siempre; por debajo es un menú plegable
+// (fuera de pantalla e invisible para el teclado mientras está cerrado) con fondo, cierre con Escape y foco gestionado.
+function Sidebar({ current, onNavigate, activeCount, user, onLogout, open, onClose }: {
   current: Screen; onNavigate: (s: Screen) => void;
   activeCount: number; user: FirebaseUser; onLogout: () => void;
+  open: boolean; onClose: () => void;
 }) {
+  const cerrar = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (open) cerrar.current?.focus(); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const alTeclear = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  }, [open, onClose]);
   return (
-    <aside className="w-64 flex-shrink-0 bg-[#0C1B3A] flex flex-col min-h-screen">
+    <>
+    {open && <div data-testid="menu-fondo" className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={onClose} aria-hidden="true" />}
+    <aside id="menu-principal" aria-label="Navegación principal" data-abierto={open ? "true" : "false"}
+      className={cx("fixed inset-y-0 left-0 z-40 w-64 max-w-[85vw] overflow-y-auto bg-[#0C1B3A] flex flex-col transition-transform duration-200",
+        "lg:static lg:z-auto lg:max-w-none lg:flex-shrink-0 lg:min-h-screen lg:translate-x-0 lg:visible",
+        open ? "translate-x-0 visible" : "-translate-x-full invisible")}>
       <div className="px-5 py-5 border-b border-white/10">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/25 flex items-center justify-center flex-shrink-0">
@@ -637,14 +669,18 @@ function Sidebar({ current, onNavigate, activeCount, user, onLogout }: {
             <div className="text-white font-bold text-[15px] leading-tight">NeuroVR Rehab</div>
             <div className="text-slate-500 text-[11px] leading-tight font-medium tracking-wide">Plataforma clínica</div>
           </div>
+          <button ref={cerrar} type="button" onClick={onClose} aria-label="Cerrar menú"
+            className="ml-auto lg:hidden w-10 h-10 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
+            <X size={18} />
+          </button>
         </div>
       </div>
-      <nav className="flex-1 px-3 py-4 space-y-0.5">
+      <nav aria-label="Secciones" className="flex-1 px-3 py-4 space-y-0.5">
         {NAV.map(({ id, label, Icon }) => {
           const active = current === id || (id === "patients" && current === "patient-profile");
           return (
-            <button key={id} onClick={() => onNavigate(id as Screen)}
-              className={cx("w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 text-left cursor-pointer",
+            <button key={id} onClick={() => onNavigate(id as Screen)} aria-current={active ? "page" : undefined}
+              className={cx("w-full min-h-[44px] flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 font-medium transition-all duration-150 text-left cursor-pointer",
                 active ? "bg-blue-600 text-white shadow-lg shadow-blue-900/40" : "text-slate-400 hover:text-white hover:bg-white/10")}>
               <Icon size={17} className="flex-shrink-0" />
               {label}
@@ -676,6 +712,7 @@ function Sidebar({ current, onNavigate, activeCount, user, onLogout }: {
         </div>
       </div>
     </aside>
+    </>
   );
 }
 
@@ -728,21 +765,21 @@ function Paginacion({ page, pageSize, totalPages, total, changeSize, changePage 
         <span>por página · <strong>{from}–{to}</strong> de <strong>{total}</strong></span>
       </div>
       <div className="flex items-center gap-1">
-        <button onClick={() => changePage(page - 1)} disabled={page === 1}
-          className="w-7 h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
+        <button onClick={() => changePage(page - 1)} disabled={page === 1} aria-label="Página anterior"
+          className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
           <ArrowLeft size={12} />
         </button>
         {pages.map((p, i) =>
           p === "…"
             ? <span key={`e${i}`} className="w-7 h-7 flex items-center justify-center text-xs text-slate-400">…</span>
-            : <button key={p} onClick={() => changePage(p as number)}
-                className={cx("w-7 h-7 rounded-lg text-xs font-semibold border transition-colors cursor-pointer",
+            : <button key={p} onClick={() => changePage(p as number)} aria-label={`Página ${p}`} aria-current={page === p ? "page" : undefined}
+                className={cx("w-9 h-9 lg:w-7 lg:h-7 rounded-lg text-xs font-semibold border transition-colors cursor-pointer",
                   page === p ? "bg-blue-600 border-blue-600 text-white" : "border-slate-200 text-slate-600 hover:bg-slate-50")}>
                 {p}
               </button>
         )}
-        <button onClick={() => changePage(page + 1)} disabled={page === totalPages}
-          className="w-7 h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
+        <button onClick={() => changePage(page + 1)} disabled={page === totalPages} aria-label="Página siguiente"
+          className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors">
           <ArrowRight size={12} />
         </button>
       </div>
@@ -758,14 +795,17 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
   onSelectPatient: (p: Patient) => void;
 }) {
   const activeCount = patients.filter(p => p.status === "activo").length;
-  const totalMinutes = sessions.reduce((acc, s) => acc + s.duration, 0);
+  // Duración normalizada (s/min según origen); indeterminables y no VR no se suman
+  const normalizedSessions = useMemo(() => normalizeAll(sessions as unknown as Record<string, unknown>[]), [sessions]);
+  const totalDuration = useMemo(() => sumDuration(normalizedSessions), [normalizedSessions]);
   const avgProgress = patients.length ? Math.round(patients.reduce((a, p) => a + p.progress, 0) / patients.length) : 0;
-  const recentSessions = [...sessions].sort((a, b) => b.id - a.id).slice(0, 5);
+  const recentSessions = normalizedSessions.slice(0, 5);
+  const ambiguas = useMemo(() => contarSesionesAmbiguas(sessions), [sessions]);
 
   const stats = [
     { label: "Pacientes activos", value: String(activeCount), Icon: Users, iconBg: "bg-blue-100", iconColor: "text-blue-600", trend: `${patients.length} total` },
     { label: "Sesiones realizadas", value: String(sessions.length), Icon: Activity, iconBg: "bg-emerald-100", iconColor: "text-emerald-600", trend: "Total acumulado" },
-    { label: "Tiempo rehabilitación", value: `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`, Icon: Timer, iconBg: "bg-violet-100", iconColor: "text-violet-600", trend: "Total acumulado" },
+    { label: "Tiempo rehabilitación", value: formatTotalDuration(totalDuration.seconds), Icon: Timer, iconBg: "bg-violet-100", iconColor: "text-violet-600", trend: durationNotice(totalDuration) || "Total acumulado (sesiones VR)" },
     { label: "Progreso medio", value: `${avgProgress}%`, Icon: TrendingUp, iconBg: "bg-amber-100", iconColor: "text-amber-600", trend: "Todos los pacientes" },
   ];
 
@@ -797,7 +837,7 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
           </Card>
         ))}
       </div>
-      <div className="grid lg:grid-cols-5 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="lg:col-span-2">
           <Card>
             <div className="px-5 py-4 border-b border-slate-50 flex items-center justify-between">
@@ -839,15 +879,17 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {recentSessions.map(s => {
-                    const pat = patients.find(p => p.id === s.patientId);
-                    if (!pat) return null;
+                    const pat = s.identidadAmbigua ? undefined : patients.find(p => p.id === s.patientId);
+                    if (!pat && !s.identidadAmbigua) return null;
                     return (
                       <tr key={s.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-4 py-3"><div className="flex items-center gap-2.5"><AvatarIcon initials={pat.initials} colorIdx={pat.colorIdx} size="sm" /><span className="font-medium text-slate-700 text-xs truncate max-w-[100px]">{pat.name.split(" ")[0]} {pat.name.split(" ")[1]}</span></div></td>
-                        <td className="px-4 py-3 text-xs text-slate-500">{s.game}</td>
-                        <td className="px-4 py-3 text-xs text-slate-400">{s.date}</td>
-                        <td className="px-4 py-3 text-right"><span className="text-xs font-bold text-slate-700 font-mono">{s.score.toLocaleString()}</span></td>
-                        <td className="px-4 py-3 text-right"><Badge color={s.accuracy >= 80 ? "green" : s.accuracy >= 65 ? "amber" : "red"}>{s.accuracy}%</Badge></td>
+                        <td className="px-4 py-3">{pat
+                          ? <div className="flex items-center gap-2.5"><AvatarIcon initials={pat.initials} colorIdx={pat.colorIdx} size="sm" /><span className="font-medium text-slate-700 text-xs truncate max-w-[100px]">{pat.name.split(" ")[0]} {pat.name.split(" ")[1]}</span></div>
+                          : <span className="text-xs font-medium text-amber-700">{TEXTO_SESION_AMBIGUA}</span>}</td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{s.game}{s.origin !== "vr" && <span className="block text-[10px] text-amber-700">{originLabel(s.origin)}</span>}</td>
+                        <td className="px-4 py-3 text-xs text-slate-400">{s.dateLabel}</td>
+                        <td className="px-4 py-3 text-right"><span className="text-xs font-bold text-slate-700 font-mono">{typeof s.score === "number" ? s.score.toLocaleString() : "—"}</span></td>
+                        <td className="px-4 py-3 text-right">{typeof s.accuracy === "number" ? <Badge color={s.accuracy >= 80 ? "green" : s.accuracy >= 65 ? "amber" : "red"}>{s.accuracy}%</Badge> : <span className="text-xs text-slate-400">—</span>}</td>
                       </tr>
                     );
                   })}
@@ -855,6 +897,11 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
                 </tbody>
               </table>
             </div>
+            {ambiguas > 0 && (
+              <p className="px-5 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-100" role="note">
+                {ambiguas} {ambiguas === 1 ? "sesión tiene" : "sesiones tienen"} identidad ambigua y no se {ambiguas === 1 ? "asigna" : "asignan"} a ningún paciente.
+              </p>
+            )}
           </Card>
         </div>
       </div>
@@ -864,12 +911,15 @@ function DashboardScreen({ patients, sessions, onNewSession, onViewHistory, onPa
 
 // ─── SCREEN: PATIENTS (CRUD) ──────────────────────────────────────────────────
 
-function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, onViewProfile, initialEditTarget, onEditComplete }: {
-  patients: Patient[];
+function PatientsScreen({ patients, archivedPatients, onSelectPatient, onAdd, onEdit, onArchive, onDeactivate, onReactivate, onViewProfile, initialEditTarget, onEditComplete }: {
+  patients: Patient[];            // SOLO no archivados (listado activo)
+  archivedPatients: Patient[];    // archivados: solo lectura (historial conservado)
   onSelectPatient: (p: Patient) => void;
-  onAdd: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
-  onEdit: (id: string, p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) => void;
-  onDelete: (id: string) => void;
+  onAdd: (p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) => void;
+  onEdit: (id: string, p: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) => void;
+  onArchive: (id: string) => void;
+  onDeactivate: (id: string) => void;
+  onReactivate: (id: string) => void;
   onViewProfile: (p: Patient) => void;
   initialEditTarget?: Patient | null;
   onEditComplete?: () => void;
@@ -877,7 +927,9 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
   const [query, setQuery] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [editTarget, setEditTarget] = useState<Patient | null>(initialEditTarget || null);
-  const [deleteTarget, setDeleteTarget] = useState<Patient | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Patient | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<Patient | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [filterStatus, setFilterStatus] = useState<"all" | "activo" | "inactivo">("all");
 
   // Si viene initialEditTarget, abrir el modal automáticamente
@@ -905,7 +957,7 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
       <div className="flex items-center justify-between mb-7">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Pacientes</h1>
-          <p className="text-slate-500 text-sm mt-0.5">{patients.filter(p => p.status === "activo").length} activos · {patients.length} total</p>
+          <p className="text-slate-500 text-sm mt-0.5">{patients.filter(p => p.status === "activo").length} activos · {patients.length} total · {archivedPatients.length} archivados</p>
         </div>
         <button onClick={() => setShowAdd(true)} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-blue-200 transition-all cursor-pointer">
           <Plus size={15} /> Añadir paciente
@@ -925,7 +977,7 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
       {filtered.length === 0 && (
         <div className="text-center py-16 text-slate-400"><Users size={36} className="mx-auto mb-3 opacity-30" /><p className="text-sm">No se encontraron pacientes</p></div>
       )}
-      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {pag.paged.map(p => (
           <Card key={p.id} className="p-5 hover:shadow-md transition-shadow duration-200">
             <div className="flex items-start gap-3 mb-4 cursor-pointer" onClick={() => onViewProfile(p)}>
@@ -940,8 +992,11 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
                 </div>
               </div>
               <div className="flex gap-1">
-                <button onClick={() => setEditTarget(p)} className="w-7 h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
-                <button onClick={() => setDeleteTarget(p)} className="w-7 h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors"><Trash2 size={13} /></button>
+                <button onClick={sinPropagar(() => setEditTarget(p))} aria-label={`Editar a ${p.name}`} title="Editar paciente" className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-colors"><Pencil size={13} /></button>
+                {p.status === "inactivo"
+                  ? <button onClick={sinPropagar(() => onReactivate(p.id))} title="Reactivar paciente" aria-label={`Reactivar a ${p.name}`} className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-emerald-50 text-slate-400 hover:text-emerald-600 flex items-center justify-center cursor-pointer transition-colors"><RotateCcw size={13} /></button>
+                  : <button onClick={sinPropagar(() => setDeactivateTarget(p))} title="Desactivar paciente" aria-label={`Desactivar a ${p.name}`} className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-amber-50 text-slate-400 hover:text-amber-600 flex items-center justify-center cursor-pointer transition-colors"><Lock size={13} /></button>}
+                <button onClick={sinPropagar(() => setArchiveTarget(p))} disabled={pacienteArchivado(p)} title={pacienteArchivado(p) ? "El paciente ya está archivado" : "Archivar paciente"} aria-label={`Archivar a ${p.name}`} className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"><Archive size={13} /></button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs mb-4">
@@ -981,11 +1036,44 @@ function PatientsScreen({ patients, onSelectPatient, onAdd, onEdit, onDelete, on
           <PatientForm initial={editTarget} usedColorIdxs={usedColors} onSave={(data) => { onEdit(editTarget.id, data); setEditTarget(null); onEditComplete?.(); }} onClose={() => { setEditTarget(null); onEditComplete?.(); }} />
         </Modal>
       )}
-      {deleteTarget && (
+      {archivedPatients.length > 0 && (
+        <div className="mt-8">
+          <button onClick={() => setShowArchived(v => !v)} className="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer">
+            {showArchived ? "Ocultar" : "Mostrar"} pacientes archivados ({archivedPatients.length})
+          </button>
+          {showArchived && (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">
+              {archivedPatients.map(p => (
+                <Card key={p.id} className="p-4 bg-slate-50">
+                  <div className="font-bold text-slate-700 text-sm">{p.name}</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Archivado · historial conservado · sin sesiones nuevas</div>
+                  <button onClick={() => onViewProfile(p)} className="mt-3 w-full py-2 bg-white hover:bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200">
+                    <User size={13} /> Ver historial
+                  </button>
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {deactivateTarget && (
         <ConfirmDialog
-          message={`¿Eliminar a ${deleteTarget.name}? Se eliminarán también todas sus sesiones.`}
-          onConfirm={() => { onDelete(deleteTarget.id); setDeleteTarget(null); }}
-          onCancel={() => setDeleteTarget(null)}
+          icon="archive"
+          title="¿Desactivar paciente?"
+          confirmLabel="Desactivar"
+          message={`¿Desactivar a ${deactivateTarget.name}? No podrá recibir sesiones nuevas y sus sesiones pendientes de iniciar en tus Quest se cancelarán. Su historial se conserva y puedes reactivarlo cuando quieras. Si tiene una sesión en curso, no se desactivará.`}
+          onConfirm={() => { onDeactivate(deactivateTarget.id); setDeactivateTarget(null); }}
+          onCancel={() => setDeactivateTarget(null)}
+        />
+      )}
+      {archiveTarget && (
+        <ConfirmDialog
+          icon="archive"
+          title="¿Archivar paciente?"
+          confirmLabel="Archivar"
+          message={`¿Archivar a ${archiveTarget.name}? Su historial y sus resultados se conservan, pero no podrá recibir sesiones nuevas, sus sesiones pendientes de iniciar en tus Quest se cancelarán y no se puede deshacer desde la plataforma.`}
+          onConfirm={() => { onArchive(archiveTarget.id); setArchiveTarget(null); }}
+          onCancel={() => setArchiveTarget(null)}
         />
       )}
     </div>
@@ -1003,15 +1091,15 @@ function StepIndicator({ step }: { step: number }) {
       {labels.map((label, i) => {
         const n = i + 1; const done = step > n; const active = step === n;
         return (
-          <div key={label} className="flex items-center">
+          <div key={label} className="flex items-center" aria-current={active ? "step" : undefined}>
             <div className="flex items-center gap-2">
               <div className={cx("w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all",
                 done ? "bg-emerald-500 text-white" : active ? "bg-blue-600 text-white shadow-md shadow-blue-200" : "bg-slate-100 text-slate-400")}>
                 {done ? <CheckCircle size={14} /> : n}
               </div>
-              <span className={cx("text-sm font-medium", active ? "text-slate-800" : done ? "text-emerald-600" : "text-slate-400")}>{label}</span>
+              <span className={cx("text-sm font-medium", active ? "text-slate-800" : done ? "text-emerald-600" : "text-slate-400", !active && "hidden sm:inline")}>{label}</span>
             </div>
-            {i < labels.length - 1 && <div className={cx("mx-3 h-px w-12", done ? "bg-emerald-400" : "bg-slate-200")} />}
+            {i < labels.length - 1 && <div className={cx("mx-2 sm:mx-3 h-px w-6 sm:w-12", done ? "bg-emerald-400" : "bg-slate-200")} />}
           </div>
         );
       })}
@@ -1046,8 +1134,8 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
     if (!selectedPatient) return {} as Record<string, string>;
     const map: Record<string, string> = {};
     for (const g of MINIGAMES) {
-      const last = sessions
-        .filter(s => s.patientId === selectedPatient.id && s.gameId === g.id)
+      const last = sesionesDePaciente(sessions, selectedPatient.id)
+        .filter(s => s.gameId === g.id)
         .sort((a, b) => (b.id > a.id ? 1 : -1))[0];
       if (last) map[g.id] = last.date;
     }
@@ -1071,7 +1159,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
             <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar paciente por nombre o diagnóstico..."
               className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all" />
           </div>
-          <div className="grid md:grid-cols-2 gap-3 mb-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
             {pagPat.paged.map(p => (
               <button key={p.id} onClick={() => { setSelectedPatient(p); set("patientId", p.id); set("therapySide", p.affectedSide); }}
                 className={cx("flex items-center gap-3 p-4 rounded-xl border-2 text-left transition-all cursor-pointer",
@@ -1115,7 +1203,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
             </div>
           )}
           <p className="text-sm text-slate-500 mb-4">Selecciona el ejercicio. Se indica la última vez que jugó este paciente.</p>
-          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4 mb-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mb-6">
             {MINIGAMES.map(g => {
               const lastPlayed = lastPlayedMap[g.id];
               const isSelected = config.selectedGame === g.id;
@@ -1152,7 +1240,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
       )}
 
       {step === 3 && (
-        <div className="grid lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-4">
             {(() => {
               // Obtener configuración del juego seleccionado
@@ -1198,7 +1286,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
               }
               
               // Altura de objetivos (solo para juegos de alcance)
-              if (gameConfig.heightMode) {
+              if (ALTURA_EN_CONTRATO && gameConfig.heightMode) {
                 fields.push({
                   key: "heightMode" as const,
                   label: "Altura de objetivos",
@@ -1297,7 +1385,7 @@ function NewSessionScreen({ patients, sessions, initialPatient, initialGame, onL
                     summaryItems.push(["Duración", `${config.duration} min`]);
                     if (gameConfig.therapySide) summaryItems.push(["Lado", config.therapySide]);
                     summaryItems.push(["Dificultad", config.difficulty]);
-                    if (gameConfig.heightMode) summaryItems.push(["Altura", config.heightMode]);
+                    if (ALTURA_EN_CONTRATO && gameConfig.heightMode) summaryItems.push(["Altura", config.heightMode]);
                     if (gameConfig.sessionType) summaryItems.push(["Tipo", config.sessionType]);
                     
                     return summaryItems.map(([l, v]) => (
@@ -1344,7 +1432,8 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
   const totalMovements = hasVRData ? session.movementsSummary!.reduce((sum, m) => sum + m.count, 0) : 0;
   
   // Ratio de eficiencia (puntos por minuto)
-  const efficiencyRatio = session.duration > 0 ? Math.round(session.score / session.duration) : 0;
+  const detailSecs = normalizeDuration(session as unknown as Record<string, unknown>).seconds;
+  const efficiencyRatio = detailSecs !== null && detailSecs > 0 ? Math.round(session.score / (detailSecs / 60)) : 0;
   
   // Balance de trabajo (simetría entre tipos de movimiento opuestos)
   const movementBalance = hasVRData ? (() => {
@@ -1387,7 +1476,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
     });
     const dominant = Object.entries(byType).sort((a, b) => b[1] - a[1])[0];
     
-    let interpretation = `<strong>Volumen de trabajo:</strong> Se realizaron ${totalMovements} movimientos en total durante ${session.duration} minutos. `;
+    let interpretation = `<strong>Volumen de trabajo:</strong> Se realizaron ${totalMovements} movimientos en total durante ${formatDuration(detailSecs)}. `;
     interpretation += `El tipo de movimiento predominante fue ${dominant[0]} con ${dominant[1]} repeticiones (${Math.round((dominant[1]/totalMovements)*100)}% del total). `;
     
     // Análisis de balance
@@ -1478,7 +1567,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
         </button>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Columna izquierda: KPIs y configuración */}
         <div className="space-y-6">
           {/* KPIs principales */}
@@ -1490,7 +1579,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
               {[
                 { label: "Puntuación", value: session.score.toLocaleString(), color: "text-blue-600", bg: "bg-blue-50", Icon: Trophy },
                 { label: "Precisión", value: `${session.accuracy}%`, color: session.accuracy >= 80 ? "text-emerald-600" : session.accuracy >= 65 ? "text-amber-600" : "text-rose-600", bg: session.accuracy >= 80 ? "bg-emerald-50" : session.accuracy >= 65 ? "bg-amber-50" : "bg-rose-50", Icon: Target },
-                { label: "Duración", value: `${session.duration} min`, color: "text-violet-600", bg: "bg-violet-50", Icon: Timer },
+                { label: "Duración", value: formatDuration(detailSecs), color: "text-violet-600", bg: "bg-violet-50", Icon: Timer },
               ].map(({ label, value, color, bg, Icon }) => (
                 <div key={label} className={cx("rounded-xl px-4 py-3 flex items-center justify-between", bg)}>
                   <div className="flex items-center gap-2">
@@ -1615,7 +1704,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-cyan-800 mb-4 flex items-center gap-2">
                   <Eye size={16} className="text-cyan-600" /> Análisis de Negligencia Espacial
                 </h3>
-                <div className="grid md:grid-cols-3 gap-4 mb-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                   <div className="bg-white rounded-xl p-4 text-center border-2 border-cyan-100">
                     <div className="text-3xl font-black text-cyan-600 mb-1">{session.left_side_targets || 0}</div>
                     <div className="text-xs font-semibold text-slate-500 uppercase">Targets Izquierda</div>
@@ -1653,7 +1742,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
                   <Activity size={14} className="text-violet-500" /> Rango de Movimiento Cervical (ROM)
                 </h3>
-                <div className="grid md:grid-cols-2 gap-4 mb-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                   <div className="space-y-3">
                     <div className="bg-violet-50 rounded-xl p-4">
                       <div className="flex items-center justify-between mb-2">
@@ -1716,7 +1805,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
                   <Award size={14} className="text-blue-500" /> Scores Clínicos Funcionales
                 </h3>
-                <div className="grid md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {[
                     { label: "Conciencia Espacial", value: session.spatial_awareness || 0, color: "blue" },
                     { label: "Orientación", value: session.orientation || 0, color: "violet" },
@@ -1760,7 +1849,7 @@ function SessionDetailScreen({ session, onBack, onSaveNotes }: {
                 <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
                   <BarChart3 size={14} className="text-cyan-500" /> Métricas del Ejercicio
                 </h3>
-                <div className="grid md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-slate-50 rounded-xl p-4">
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-slate-500">Targets Completados</span>
@@ -1961,7 +2050,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Columna izquierda */}
         <div className="space-y-6">
           {/* Músculos trabajados */}
@@ -2030,7 +2119,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
             <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
               <Move size={14} className="text-blue-500" /> Movimientos Trabajados
             </h3>
-            <div className="grid md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <h4 className="text-xs font-semibold text-blue-600 mb-2 uppercase tracking-wide">Movimientos Primarios</h4>
                 <ul className="space-y-1.5">
@@ -2061,7 +2150,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
             <h3 className="text-sm font-bold text-emerald-800 mb-3 flex items-center gap-2">
               <Award size={14} className="text-emerald-600" /> Beneficios Terapéuticos
             </h3>
-            <ul className="grid md:grid-cols-2 gap-2">
+            <ul className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {spec.therapeuticBenefits.map((benefit: string, idx: number) => (
                 <li key={idx} className="text-sm text-emerald-700 flex items-start gap-2">
                   <CheckCircle size={14} className="text-emerald-600 mt-0.5 flex-shrink-0" />
@@ -2076,7 +2165,7 @@ function GameSpecificationScreen({ gameId, onBack }: { gameId: string; onBack: (
             <h3 className="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2">
               <TrendingUp size={14} className="text-violet-500" /> Criterios de Progresión
             </h3>
-            <div className="grid md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {[
                 { level: "Principiante", criteria: spec.progressionCriteria.beginner, color: "bg-green-50 border-green-200 text-green-700" },
                 { level: "Intermedio", criteria: spec.progressionCriteria.intermediate, color: "bg-amber-50 border-amber-200 text-amber-700" },
@@ -2183,7 +2272,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
   const bestScore = totalSessions ? Math.max(...patientSessions.map(s => s.score)) : 0;
   const avgAccuracy = totalSessions
     ? Math.round(patientSessions.reduce((a, s) => a + s.accuracy, 0) / totalSessions) : 0;
-  const totalMinutes = patientSessions.reduce((a, s) => a + s.duration, 0);
+  const profileDuration = sumDuration(patientSessions.map(s => normalizeSession(s as unknown as Record<string, unknown>)));
   const lastSessionDate = patientSessions[0]?.date ?? patient.lastSession;
 
   const chartData = patientSessions.slice().reverse().map((s, i) => ({
@@ -2218,7 +2307,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
       </div>
 
       {/* Ficha principal con datos dinámicos */}
-      <div className="grid lg:grid-cols-3 gap-5 mb-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
         <Card className="lg:col-span-2 p-6">
           <div className="flex items-start gap-5">
             <AvatarIcon initials={patient.initials} colorIdx={patient.colorIdx} size="lg" />
@@ -2234,7 +2323,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
                 {[
                   { label: "Última sesión",   value: lastSessionDate },
                   { label: "Total sesiones",  value: String(totalSessions) },
-                  { label: "Tiempo total",    value: `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m` },
+                  { label: "Tiempo total",    value: formatTotalDuration(profileDuration.seconds) },
                   { label: "Precisión media", value: totalSessions ? `${avgAccuracy}%` : "—" },
                 ].map(({ label, value }) => (
                   <div key={label} className="bg-slate-50 rounded-xl px-3 py-2.5">
@@ -2316,7 +2405,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
             <Calendar size={14} className="text-slate-400" /> Historial de sesiones ({totalSessions})
           </h3>
           <button onClick={onDelete} className="flex items-center gap-1.5 text-xs text-rose-500 hover:text-rose-600 font-semibold cursor-pointer transition-colors">
-            <Trash2 size={12} /> Eliminar paciente
+            <Archive size={12} /> Archivar paciente
           </button>
         </div>
         {totalSessions === 0 ? (
@@ -2340,7 +2429,7 @@ function PatientProfileScreen({ patient, sessions, onBack, onStartSession, onEdi
                     <tr key={row.id} className="hover:bg-blue-50/40 transition-colors cursor-pointer" onClick={() => onViewSessionDetail(row)}>
                       <td className="px-4 py-3 text-xs text-slate-500">{row.date}</td>
                       <td className="px-4 py-3 text-xs font-medium text-slate-700">{row.game}</td>
-                      <td className="px-4 py-3 text-xs text-slate-500">{row.duration} min</td>
+                      <td className="px-4 py-3 text-xs text-slate-500">{formatRawDuration(row)}</td>
                       <td className="px-4 py-3"><Badge color={row.side === "Izquierdo" ? "blue" : row.side === "Derecho" ? "purple" : "amber"}>{row.side}</Badge></td>
                       <td className="px-4 py-3"><Badge color={row.difficulty === "Fácil" ? "green" : row.difficulty === "Media" ? "amber" : "red"}>{row.difficulty}</Badge></td>
                       <td className="px-4 py-3 text-xs font-bold text-slate-700 font-mono">{row.score.toLocaleString()}</td>
@@ -2384,7 +2473,7 @@ function MinigamesScreen({ onStartSession, onViewSpec }: {
           <Plus size={15} /> Nueva sesión
         </button>
       </div>
-      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {MINIGAMES.map(g => {
           const hasSpec = GAME_SPECIFICATIONS[g.id];
           return (
@@ -2442,36 +2531,34 @@ function MinigamesScreen({ onStartSession, onViewSpec }: {
 
 // ─── SCREEN: HISTORY ──────────────────────────────────────────────────────────
 
-function HistoryScreen({ patients, sessions }: { patients: Patient[]; sessions: SessionRecord[] }) {
-  const [activePatientId, setActivePatientId] = useState(patients[0]?.id ?? 1);
-  const [filterDate, setFilterDate] = useState("all");
-  const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
+function HistoryScreen({ patients, sessions, sessionsLoading, sessionsError, onViewResults }: {
+  patients: Patient[]; sessions: SessionRecord[]; sessionsLoading: boolean; sessionsError: boolean;
+  onViewResults: (session: { id: string; patientId: string }) => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filterDate, setFilterDate] = useState<HistoryRange>("all");
+  const activePatientId = resolveActivePatientId(patients, selectedId);
 
-  const patient = patients.find(p => p.id === activePatientId) ?? patients[0];
-  const patientSessions = useMemo(() => sessions.filter(s => s.patientId === activePatientId), [sessions, activePatientId]);
-
-  const filteredSessions = useMemo(() => {
-    if (filterDate === "all") return patientSessions;
-    const now = new Date("2026-06-22");
-    const cutoff = new Date(now);
-    if (filterDate === "week") cutoff.setDate(now.getDate() - 7);
-    else cutoff.setMonth(now.getMonth() - 1);
-    return patientSessions;
-  }, [patientSessions, filterDate]);
+  const patient = patients.find(p => String(p.id) === activePatientId) ?? patients[0];
+  // Datos reales de Firestore normalizados en memoria (no se modifica lo almacenado)
+  const patientSessions = useMemo(
+    () => selectPatientSessions(sessions as unknown as Record<string, unknown>[], activePatientId),
+    [sessions, activePatientId]);
+  const filteredSessions = useMemo(() => filterByRange(patientSessions, filterDate), [patientSessions, filterDate]);
+  const stats = useMemo(() => computeStats(filteredSessions), [filteredSessions]);
+  const chartData = useMemo(() => buildChartData(filteredSessions), [filteredSessions]);
+  const status = deriveHistoryStatus({ loading: sessionsLoading, error: sessionsError, count: filteredSessions.length });
 
   const pagSessions = usePagination(filteredSessions, 10);
   const pagPatients = usePagination(patients, 25);
-
-  const chartData = HISTORY_CHART_BY_PATIENT[activePatientId] ?? [];
-  const bestScore = patientSessions.length ? Math.max(...patientSessions.map(s => s.score)) : 0;
-  const avgAccuracy = patientSessions.length ? Math.round(patientSessions.reduce((a, s) => a + s.accuracy, 0) / patientSessions.length) : 0;
+  const ambiguas = useMemo(() => contarSesionesAmbiguas(sessions), [sessions]);
 
   if (!patient) return <div className="p-8 text-center text-slate-400">No hay pacientes registrados</div>;
 
   const metrics = [
-    { label: "Mejor puntuación", value: bestScore ? bestScore.toLocaleString() : "—", Icon: Trophy, color: "text-amber-600", bg: "bg-amber-50" },
-    { label: "Precisión media", value: patientSessions.length ? `${avgAccuracy}%` : "—", Icon: Award, color: "text-blue-600", bg: "bg-blue-50" },
-    { label: "Total sesiones", value: String(patientSessions.length), Icon: Activity, color: "text-violet-600", bg: "bg-violet-50" },
+    { label: "Mejor puntuación", value: stats.bestScore !== null ? stats.bestScore.toLocaleString() : "—", Icon: Trophy, color: "text-amber-600", bg: "bg-amber-50" },
+    { label: "Precisión media", value: stats.avgAccuracy !== null ? `${stats.avgAccuracy}%` : "—", Icon: Award, color: "text-blue-600", bg: "bg-blue-50" },
+    { label: "Total sesiones", value: status === "ready" || status === "empty" ? String(stats.total) : "—", Icon: Activity, color: "text-violet-600", bg: "bg-violet-50" },
     { label: "Progreso global", value: `${patient.progress}%`, Icon: TrendingUp, color: "text-emerald-600", bg: "bg-emerald-50" },
   ];
 
@@ -2489,8 +2576,8 @@ function HistoryScreen({ patients, sessions }: { patients: Patient[]; sessions: 
       <Card className="p-4 mb-6">
         <div className="flex items-center gap-2 flex-wrap">
           {pagPatients.paged.map(p => (
-            <button key={p.id} onClick={() => setActivePatientId(p.id)}
-              className={cx("flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer", activePatientId === p.id ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-200 text-slate-600 hover:border-blue-200")}>
+            <button key={p.id} onClick={() => setSelectedId(String(p.id))} aria-pressed={activePatientId === String(p.id)}
+              className={cx("flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer", activePatientId === String(p.id) ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-200 text-slate-600 hover:border-blue-200")}>
               <AvatarIcon initials={p.initials} colorIdx={p.colorIdx} size="sm" />
               {p.name.split(" ")[0]} {p.name.split(" ")[1]}
             </button>
@@ -2520,16 +2607,16 @@ function HistoryScreen({ patients, sessions }: { patients: Patient[]; sessions: 
           </Card>
         ))}
       </div>
-      {chartData.length > 0 && (
+      {status === "ready" && chartData.length > 0 && (
         <Card className="p-5 mb-6">
           <h2 className="text-sm font-bold text-slate-700 mb-5 flex items-center gap-2"><TrendingUp size={15} className="text-blue-500" /> Evolución de puntuación y precisión</h2>
-          <div className="h-56">
+          <div className="h-56" role="img" aria-label={`Gráfica de evolución de puntuación y precisión con ${chartData.length} sesiones`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#F1F5FB" />
                 <XAxis dataKey="s" tick={{ fontSize: 11, fill: "#94A3B8" }} axisLine={false} tickLine={false} />
                 <YAxis yAxisId="score" tick={{ fontSize: 11, fill: "#94A3B8" }} axisLine={false} tickLine={false} width={50} />
-                <YAxis yAxisId="prec" orientation="right" tick={{ fontSize: 11, fill: "#94A3B8" }} axisLine={false} tickLine={false} domain={[40, 100]} width={35} unit="%" />
+                <YAxis yAxisId="prec" orientation="right" tick={{ fontSize: 11, fill: "#94A3B8" }} axisLine={false} tickLine={false} domain={[0, 100]} width={35} unit="%" />
                 <Tooltip contentStyle={{ borderRadius: "8px", border: "1px solid #E2E8F0", fontSize: "12px" }} labelStyle={{ fontWeight: "bold", color: "#1E293B" }} />
                 <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: "12px", paddingTop: "12px" }} />
                 <Line yAxisId="score" type="monotone" dataKey="score" stroke="#3B82F6" strokeWidth={2.5} dot={{ fill: "#3B82F6", r: 3 }} activeDot={{ r: 5 }} name="Puntuación" />
@@ -2541,10 +2628,10 @@ function HistoryScreen({ patients, sessions }: { patients: Patient[]; sessions: 
       )}
       <Card>
         <div className="px-5 py-4 border-b border-slate-50 flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-700 flex items-center gap-2"><Calendar size={14} className="text-slate-400" /> Registro de sesiones ({filteredSessions.length})</h2>
+          <h2 className="text-sm font-bold text-slate-700 flex items-center gap-2"><Calendar size={14} className="text-slate-400" /> Registro de sesiones ({status === "ready" || status === "empty" ? filteredSessions.length : "—"})</h2>
           <div className="flex items-center gap-2">
             <Filter size={13} className="text-slate-400" />
-            <select value={filterDate} onChange={e => setFilterDate(e.target.value)} className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400 cursor-pointer">
+            <select aria-label="Filtrar sesiones por fecha" value={filterDate} onChange={e => setFilterDate(e.target.value as HistoryRange)} className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400 cursor-pointer">
               <option value="all">Todas las fechas</option>
               <option value="week">Última semana</option>
               <option value="month">Último mes</option>
@@ -2555,30 +2642,64 @@ function HistoryScreen({ patients, sessions }: { patients: Patient[]; sessions: 
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-50">
-                {["Fecha", "Ejercicio", "Duración", "Lado", "Dificultad", "Puntuación", "Precisión"].map(h => (
+                {["Fecha", "Ejercicio", "Duración", "Lado", "Dificultad", "Puntuación", "Precisión", "Resultados"].map(h => (
                   <th key={h} className="px-4 py-2.5 text-left text-xs font-semibold text-slate-400 uppercase tracking-wide">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filteredSessions.length === 0 && (
-                <tr><td colSpan={7} className="px-5 py-10 text-center text-xs text-slate-400">No hay sesiones registradas para este paciente</td></tr>
+              {status === "loading" && (
+                <tr><td colSpan={8} className="px-5 py-10 text-center text-xs text-slate-400" role="status" aria-live="polite">Cargando sesiones…</td></tr>
               )}
-              {pagSessions.paged.map(row => (
-                <tr key={row.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-4 py-3 text-xs text-slate-500">{row.date}</td>
-                  <td className="px-4 py-3 text-xs font-medium text-slate-700">{row.game}</td>
-                  <td className="px-4 py-3 text-xs text-slate-500">{row.duration} min</td>
+              {status === "error" && (
+                <tr><td colSpan={8} className="px-5 py-10 text-center text-xs text-red-600" role="alert">No se pudieron cargar las sesiones. Comprueba tu conexión o tus permisos e inténtalo de nuevo.</td></tr>
+              )}
+              {status === "empty" && (
+                <tr><td colSpan={8} className="px-5 py-10 text-center text-xs text-slate-400" role="status">No hay sesiones registradas para este paciente{filterDate !== "all" ? " en el periodo seleccionado" : ""}.</td></tr>
+              )}
+              {status === "ready" && pagSessions.paged.map(row => (
+                <tr key={row.id} data-session-id={row.id} className="hover:bg-slate-50 transition-colors">
+                  <td className="px-4 py-3 text-xs text-slate-500">{row.dateLabel}</td>
+                  <td className="px-4 py-3 text-xs font-medium text-slate-700">{row.game}<span className={cx("block text-[10px] font-normal", row.origin === "vr" ? "text-slate-400" : "text-amber-700")}>{originLabel(row.origin)}</span></td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{formatDuration(row.durationSec)}</td>
                   <td className="px-4 py-3"><Badge color={row.side === "Izquierdo" ? "blue" : row.side === "Derecho" ? "purple" : "amber"}>{row.side}</Badge></td>
                   <td className="px-4 py-3"><Badge color={row.difficulty === "Fácil" ? "green" : row.difficulty === "Media" ? "amber" : "red"}>{row.difficulty}</Badge></td>
-                  <td className="px-4 py-3 text-xs font-bold text-slate-700 font-mono">{row.score.toLocaleString()}</td>
-                  <td className="px-4 py-3"><Badge color={row.accuracy >= 80 ? "green" : row.accuracy >= 65 ? "amber" : "red"}>{row.accuracy}%</Badge></td>
+                  <td className="px-4 py-3 text-xs font-bold text-slate-700 font-mono">{row.score === null ? "—" : row.score.toLocaleString()}</td>
+                  <td className="px-4 py-3">
+                    {row.insufficient
+                      ? <Badge color="amber">{qualityLabel(row.quality)}</Badge>
+                      : row.accuracy === null ? <span className="text-xs text-slate-400">—</span>
+                      : <Badge color={row.accuracy >= 80 ? "green" : row.accuracy >= 65 ? "amber" : "red"}>{row.accuracy}%</Badge>}
+                  </td>
+                  <td className="px-4 py-3">
+                    <button type="button" onClick={() => onViewResults({ id: row.id, patientId: row.patientId })} className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer">Ver resultados</button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {filteredSessions.length > 0 && <Paginacion {...pagSessions} />}
+        {status === "ready" && filteredSessions.some(r => r.quality === "desconocida") && (
+          <p className="px-5 py-2 text-xs text-slate-500 border-t border-slate-100" role="note">
+            Los datos disponibles no indican si cada sesión se completó o se interrumpió; se muestran tal como se registraron.
+          </p>
+        )}
+        {ambiguas > 0 && (
+          <p className="px-5 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-100" role="note">
+            {TEXTO_SESION_AMBIGUA}: {ambiguas} {ambiguas === 1 ? "sesión no se asigna" : "sesiones no se asignan"} a ningún paciente y no aparece{ambiguas === 1 ? "" : "n"} en este historial.
+          </p>
+        )}
+        {status === "ready" && stats.unverified > 0 && (
+          <p className="px-5 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-100" role="note">
+            {stats.unverified} {stats.unverified === 1 ? "registro no procedente de VR (manual de la plataforma u origen no determinado) excluido" : "registros no procedentes de VR (manuales de la plataforma u origen no determinado) excluidos"} de la gráfica y de los promedios; se muestra{stats.unverified === 1 ? "" : "n"} en la tabla con su procedencia.
+          </p>
+        )}
+        {status === "ready" && stats.insufficient > 0 && (
+          <p className="px-5 py-2 text-xs text-amber-700 bg-amber-50 border-t border-amber-100" role="note">
+            {stats.insufficient} {stats.insufficient === 1 ? "sesión sin datos suficientes excluida" : "sesiones sin datos suficientes excluidas"} de la gráfica y de los promedios.
+          </p>
+        )}
+        {status === "ready" && <Paginacion {...pagSessions} />}
       </Card>
     </div>
   );
@@ -2692,13 +2813,44 @@ export default function App({ user }: { user: FirebaseUser }) {
   const location = useLocation();
   const [screen, setScreen] = useState<Screen>("dashboard");
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [rawSessions, setSessions] = useState<SessionRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState(false);
   const [pendingPatient, setPendingPatient] = useState<Patient | null>(null);
   const [pendingGame, setPendingGame] = useState<string>("");
   const [lastConfig, setLastConfig] = useState<SessionConfig>(DEFAULT_CONFIG);
-  const [lastSessionId, setLastSessionId] = useState<string>("");  // ← NUEVO: Para pasar a ResultsPage
+  // Sesión que muestra ResultsPage (solo lectura). expectResult: se llega desde el envío a las gafas.
+  const [resultsTarget, setResultsTarget] = useState<{ target: ResultsTarget; expectedPatientId: string | null; expectResult: boolean } | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const botonMenu = useRef<HTMLButtonElement>(null);
+  const menuEstabaAbierto = useRef(false);
+  const cerrarMenu = useCallback(() => setMenuOpen(false), []);
+  const contenidoPrincipal = useRef<HTMLElement>(null);
+  // Al cerrar el menú el foco vuelve al botón que lo abrió (teclado y lectores de pantalla).
+  // OJO: el botón está dentro de <main>, que es inerte mientras el menú está abierto. Este focus() solo funciona porque React ejecuta
+  // el cleanup del efecto de `inert` (más abajo) ANTES que el cuerpo de este efecto. Si se reordena o se cambia ese cleanup, hay
+  // que diferir el foco (queueMicrotask). Lo vigila visual-responsive.mjs («el foco vuelve a Abrir menú»).
+  useEffect(() => {
+    if (menuEstabaAbierto.current && !menuOpen) botonMenu.current?.focus();
+    menuEstabaAbierto.current = menuOpen;
+  }, [menuOpen]);
+  // Con el menú abierto el contenido queda INERTE: Tab no puede alcanzar lo que tapa el fondo y los lectores de pantalla lo ignoran.
+  // (`inert` se pone por atributo: React 18 no lo admite como propiedad booleana.)
+  useEffect(() => {
+    const el = contenidoPrincipal.current;
+    if (!el) return;
+    if (menuOpen) el.setAttribute("inert", ""); else el.removeAttribute("inert");
+    return () => el.removeAttribute("inert");
+  }, [menuOpen]);
+  // Si la ventana pasa a escritorio (>= lg) el menú plegable deja de existir: se cierra para no dejar el contenido inerte.
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const alCambiar = () => { if (mq.matches) setMenuOpen(false); };
+    mq.addEventListener("change", alCambiar);
+    return () => mq.removeEventListener("change", alCambiar);
+  }, []);
   const [profilePatient, setProfilePatient] = useState<Patient | null>(null);
   const [selectedSession, setSelectedSession] = useState<SessionRecord | null>(null);
   const [selectedGameSpec, setSelectedGameSpec] = useState<string | null>(null);
@@ -2712,6 +2864,7 @@ export default function App({ user }: { user: FirebaseUser }) {
       "/nueva-sesion": "new-session",
       "/minijuegos": "minigames",
       "/historial": "history",
+      "/dispositivos": "devices",
       "/configuracion": "settings",
     };
     const newScreen = pathToScreen[location.pathname] || "dashboard";
@@ -2721,9 +2874,24 @@ export default function App({ user }: { user: FirebaseUser }) {
   // ── Suscripción en tiempo real a Firestore ────────────────────────────────
   useEffect(() => {
     const unsubP = subscribePatients(data => { setPatients(data); setLoading(false); });
-    const unsubS = subscribeSessions(data => setSessions(data));
+    const unsubS = subscribeSessions(
+      data => { setSessions(data); setSessionsError(false); setSessionsLoading(false); },
+      () => { setSessionsError(true); setSessionsLoading(false); });
     return () => { unsubP(); unsubS(); };
   }, []);
+
+  // Archivados: se conservan en la lista COMPLETA (historial/resultados/perfil) pero no en los listados activos
+  // ni al elegir paciente para una sesión nueva.
+  const activePatients = useMemo(() => patients.filter(p => !pacienteArchivado(p)), [patients]);
+  const archivedPatients = useMemo(() => patients.filter(p => pacienteArchivado(p)), [patients]);
+  // Fase 5 (D-1): solo los pacientes ACTIVOS pueden recibir sesiones nuevas.
+  const sessionablePatients = useMemo(() => activePatients.filter(p => p.status === "activo"), [activePatients]);
+  // Las sesiones nuevas de la Quest llevan patientId = pid; se reescriben (en memoria, sin migrar nada) al id del
+  // paciente. Un pid ambiguo NO se asigna a nadie (se marca identidadAmbigua). Las sesiones antiguas quedan intactas.
+  const sessions = useMemo(
+    () => reescribirSesiones(rawSessions as unknown as Array<{ patientId?: unknown }>, patients) as unknown as SessionRecord[],
+    [rawSessions, patients],
+  );
 
   function showToast(msg: string, type: "success" | "error" = "success") {
     setToast({ msg, type });
@@ -2741,6 +2909,7 @@ export default function App({ user }: { user: FirebaseUser }) {
       "new-session": "/nueva-sesion",
       "minigames": "/minijuegos",
       "history": "/historial",
+      "devices": "/dispositivos",
       "settings": "/configuracion",
       "patient-profile": "/pacientes",
       "session-detail": "/historial",
@@ -2753,25 +2922,53 @@ export default function App({ user }: { user: FirebaseUser }) {
 
   // ── PATIENT CRUD ──────────────────────────────────────────────────────────
 
-  async function handleAddPatient(data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) {
+  async function handleAddPatient(data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) {
     try {
-      await addPatient({ ...data, sessions: 0, lastSession: "Sin sesiones", progress: 0 });
+      await addPatient({ ...data, status: "activo", sessions: 0, lastSession: "Sin sesiones", progress: 0 });
       showToast("Paciente añadido correctamente");
     } catch { showToast("Error al añadir el paciente", "error"); }
   }
 
-  async function handleEditPatient(id: string, data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress">) {
+  async function handleEditPatient(id: string, data: Omit<Patient, "id" | "sessions" | "lastSession" | "progress" | "status">) {
     try {
       await updatePatient(id, data);
       showToast("Paciente actualizado");
     } catch { showToast("Error al actualizar el paciente", "error"); }
   }
 
-  async function handleDeletePatient(id: string) {
-    try {
-      await deletePatient(id);
-      showToast("Paciente eliminado");
-    } catch { showToast("Error al eliminar el paciente", "error"); }
+  // Archivado lógico (sustituye al borrado en cascada): conserva el paciente y todas sus sesiones.
+  async function handleArchivePatient(id: string): Promise<boolean> {
+    const ok = await guardaArchivado.intentar(id, async () => {
+      try {
+        await archivePatient(id);
+        showToast("Paciente archivado: su historial se conserva");
+        return true;
+      } catch (e) {
+        showToast(e instanceof Error && e.message ? e.message : "Error al archivar el paciente", "error");
+        return false;
+      }
+    });
+    return ok ?? false; // undefined = petición duplicada ignorada (ya hay una en curso para este paciente)
+  }
+
+  // Fase 5: activo -> inactivo atómico (cancela pendientes propias; bloquea si hay sesión en curso).
+  async function handleDeactivatePatient(id: string) {
+    await guardaArchivado.intentar(`desactivar-${id}`, async () => {
+      try {
+        const r = await deactivatePatient(id);
+        const n = r.sesionesCanceladas.length;
+        showToast(r.yaInactivo ? "El paciente ya estaba inactivo" : n > 0 ? `Paciente desactivado; ${n} sesión(es) pendiente(s) cancelada(s)` : "Paciente desactivado");
+      } catch (e) {
+        showToast(e instanceof Error && e.message ? e.message : "Error al desactivar el paciente", "error");
+      }
+    });
+  }
+
+  async function handleReactivatePatient(id: string) {
+    await guardaArchivado.intentar(`reactivar-${id}`, async () => {
+      try { await reactivatePatient(id); showToast("Paciente reactivado"); }
+      catch { showToast("Error al reactivar el paciente", "error"); }
+    });
   }
 
   async function handleUpdateSessionNotes(sessionId: string, notes: string) {
@@ -2784,6 +2981,8 @@ export default function App({ user }: { user: FirebaseUser }) {
   // ── SESSION FLOW ──────────────────────────────────────────────────────────
 
   function handleSelectPatient(p: Patient) {
+    if (pacienteArchivado(p)) { showToast("El paciente está archivado: no puede recibir sesiones nuevas", "error"); return; }
+    if (p.status !== "activo") { showToast("El paciente está inactivo: reactívalo para asignarle sesiones nuevas", "error"); return; }
     setPendingPatient(p);
     setScreen("new-session");
   }
@@ -2815,41 +3014,10 @@ export default function App({ user }: { user: FirebaseUser }) {
     setScreen("connect-device");
   }
 
-  async function handleSaveSession() {
-    const game = MINIGAMES.find(g => g.id === lastConfig.selectedGame);
-    if (!game || !lastConfig.patientId) { showToast("Error al guardar la sesión", "error"); return; }
-
-    const baseScore = lastConfig.difficulty === "Fácil" ? 3500 : lastConfig.difficulty === "Media" ? 6000 : 8500;
-    const score = baseScore + Math.floor(lastConfig.duration * 120);
-    const accuracy = lastConfig.difficulty === "Fácil" ? 75 : lastConfig.difficulty === "Media" ? 82 : 70;
-    const today = formatDate(new Date());
-
-    try {
-      await addSession({
-        patientId: lastConfig.patientId,
-        date: today,
-        game: game.name, gameId: game.id,
-        duration: lastConfig.duration, score, accuracy,
-        side: lastConfig.therapySide,
-        difficulty: lastConfig.difficulty,
-        sessionType: lastConfig.sessionType,
-        notes: "",
-      });
-
-      const patientSessions = sessions.filter(s => s.patientId === lastConfig.patientId);
-      const newCount = patientSessions.length + 1;
-      const avgAcc = (patientSessions.reduce((a, s) => a + s.accuracy, 0) + accuracy) / newCount;
-      const newProgress = Math.min(100, Math.round(avgAcc * 0.8 + newCount * 0.5));
-
-      await updatePatient(lastConfig.patientId, {
-        sessions: newCount,
-        lastSession: today,
-        progress: newProgress,
-      });
-
-      showToast("Sesión guardada correctamente");
-      navigate("patient-profile");
-    } catch { showToast("Error al guardar la sesión", "error"); }
+  // Abre los resultados de una sesión ya almacenada (solo lectura; no escribe en Firestore).
+  function handleViewSessionResults(session: { id: string; patientId: string }) {
+    setResultsTarget({ target: { kind: "docId", value: session.id }, expectedPatientId: session.patientId || null, expectResult: false });
+    setScreen("results");
   }
 
   const activeCount = patients.filter(p => p.status === "activo").length;
@@ -2871,31 +3039,44 @@ export default function App({ user }: { user: FirebaseUser }) {
 
   return (
     <div className="flex min-h-screen font-[Plus_Jakarta_Sans,system-ui,sans-serif] bg-[#EEF2F7]">
-      <Sidebar current={screen} onNavigate={navigate} activeCount={activeCount} user={user} onLogout={logout} />
+      <Sidebar current={screen} onNavigate={(s) => { setMenuOpen(false); navigate(s); }} activeCount={activeCount} user={user} onLogout={logout}
+        open={menuOpen} onClose={cerrarMenu} />
 
-      <main className="flex-1 overflow-y-auto min-h-screen relative">
-        {/* Toast */}
-        {toast && (
-          <div className={cx("fixed top-4 right-4 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg flex items-center gap-2 transition-all", toast.type === "success" ? "bg-emerald-500 text-white" : "bg-rose-500 text-white")}>
-            {toast.type === "success" ? <CheckCircle size={15} /> : <X size={15} />} {toast.msg}
-          </div>
-        )}
+      <main ref={contenidoPrincipal} className="flex-1 min-w-0 overflow-y-auto min-h-screen relative">
+        {/* Barra superior solo en pantallas pequeñas: abre el menú */}
+        <header className="lg:hidden flex items-center gap-3 px-4 h-14 bg-[#0C1B3A] text-white">
+          <button ref={botonMenu} type="button" onClick={() => setMenuOpen(true)} aria-label="Abrir menú" aria-expanded={menuOpen} aria-controls="menu-principal"
+            className="w-11 h-11 -ml-2 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
+            <Menu size={22} />
+          </button>
+          <Brain className="w-5 h-5 text-blue-400" />
+          <span className="font-bold text-[15px]">NeuroVR Rehab</span>
+        </header>
+        {/* Aviso: abajo y centrado, para no tapar los botones de acción de la cabecera; se anuncia a lectores de pantalla */}
+        <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-4 inset-x-0 z-50 flex justify-center px-4">
+          {toast && (
+            <div className={cx("max-w-full px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg flex items-center gap-2", toast.type === "success" ? "bg-emerald-600 text-white" : "bg-rose-600 text-white")}>
+              {toast.type === "success" ? <CheckCircle size={15} className="flex-shrink-0" /> : <X size={15} className="flex-shrink-0" />} <span>{toast.msg}</span>
+            </div>
+          )}
+        </div>
 
         {screen === "dashboard" && (
-          <DashboardScreen patients={patients} sessions={sessions}
+          <DashboardScreen patients={activePatients} sessions={sessions}
             onNewSession={() => navigate("new-session")} onViewHistory={() => navigate("history")}
             onPatients={() => navigate("patients")} onSelectPatient={handleSelectPatient} />
         )}
         {screen === "patients" && (
-          <PatientsScreen patients={patients} onSelectPatient={handleSelectPatient}
-            onAdd={handleAddPatient} onEdit={handleEditPatient} onDelete={handleDeletePatient}
+          <PatientsScreen patients={activePatients} archivedPatients={archivedPatients} onSelectPatient={handleSelectPatient}
+            onAdd={handleAddPatient} onEdit={handleEditPatient} onArchive={handleArchivePatient}
+            onDeactivate={handleDeactivatePatient} onReactivate={handleReactivatePatient}
             onViewProfile={handleViewProfile} 
             initialEditTarget={editFromProfile ? profilePatient : null}
             onEditComplete={() => { setEditFromProfile(false); setProfilePatient(null); }} />
         )}
         {screen === "new-session" && (
           <NewSessionScreen key={`${pendingPatient?.id ?? "fresh"}-${pendingGame}`}
-            patients={patients} sessions={sessions} initialPatient={pendingPatient}
+            patients={sessionablePatients} sessions={sessions} initialPatient={pendingPatient}
             initialGame={pendingGame} onLaunch={handleLaunch} />
         )}
         {screen === "minigames" && <MinigamesScreen onStartSession={handleStartFromMinigames} onViewSpec={handleViewGameSpec} />}
@@ -2904,24 +3085,26 @@ export default function App({ user }: { user: FirebaseUser }) {
             config={lastConfig}
             patients={patients}
             onBack={() => setScreen("new-session")}
+            onGoDevices={() => navigate("devices")}
             onSessionSent={(sessionId) => {
-              setLastSessionId(sessionId);  // ← Guardar sessionId
-              setLastConfig(c => ({ ...c }));
-              showToast("Sesión enviada a las gafas ✓");
+              // Godot guarda la sesión en el campo `sessionId` (no como id de documento).
+              setResultsTarget({ target: { kind: "sessionId", value: sessionId }, expectedPatientId: lastConfig.patientId || null, expectResult: true });
+              showToast("Resultados de las gafas recibidos ✓");
               setTimeout(() => setScreen("results"), 1500);
             }}
           />
         )}
         {screen === "results" && (
-          <ResultsPage 
-            config={lastConfig} 
+          <ResultsPage
+            target={resultsTarget?.target ?? null}
             patients={patients}
-            sessionId={lastSessionId}  // ← NUEVO: Pasar sessionId
-            onNewSession={() => navigate("new-session")} 
-            onSave={handleSaveSession} 
+            expectedPatientId={resultsTarget?.expectedPatientId ?? null}
+            expectResult={resultsTarget?.expectResult ?? false}
+            onNewSession={() => navigate("new-session")}
+            onViewHistory={() => navigate("history")}
           />
         )}
-        {screen === "history" && <HistoryScreen patients={patients} sessions={sessions} />}
+        {screen === "history" && <HistoryScreen patients={patients} sessions={sessions} sessionsLoading={sessionsLoading} sessionsError={sessionsError} onViewResults={handleViewSessionResults} />}
         {screen === "patient-profile" && profilePatient && (
           <PatientProfilePage
             patient={patients.find(p => p.id === profilePatient.id) ?? profilePatient}
@@ -2929,9 +3112,8 @@ export default function App({ user }: { user: FirebaseUser }) {
             onBack={() => navigate("patients")}
             onStartSession={(p) => { handleSelectPatient(p); }}
             onEdit={() => { setEditFromProfile(true); navigate("patients"); }}
-            onDelete={async () => {
-              await handleDeletePatient(profilePatient.id);
-              navigate("patients");
+            onArchive={async () => {
+              if (await handleArchivePatient(profilePatient.id)) navigate("patients");
             }}
             onUpdateSessionNotes={handleUpdateSessionNotes}
             onViewSessionDetail={handleViewSessionDetail}
@@ -2956,6 +3138,7 @@ export default function App({ user }: { user: FirebaseUser }) {
             }}
           />
         )}
+        {screen === "devices" && <DevicesPage key={user.uid} />}
         {screen === "settings" && <SettingsScreen user={user} />}
       </main>
     </div>

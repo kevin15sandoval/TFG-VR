@@ -3,7 +3,7 @@
 export type Screen =
   | "dashboard" | "patients" | "patient-profile" | "session-detail"
   | "new-session" | "minigames" | "game-spec" | "results" | "history"
-  | "settings" | "connect-device";
+  | "settings" | "connect-device" | "devices";
 
 export interface GameSpecification {
   id: string;
@@ -37,9 +37,16 @@ export interface Patient {
   progress: number;
   diagnosis: string;
   sessions: number;
-  status: "activo" | "inactivo";
+  status: "activo" | "inactivo" | "archivado";
   colorIdx: number;
   notes: string;
+  // Identidad pseudónima (PR5c-3a). Opcionales: la asigna app/patientIdentity.ts de forma perezosa; inmutables.
+  pid?: string;        // 22 car. base64url, opaco; es lo que la Quest recibe como patientId
+  alias?: string;      // P-001, P-002... (los pacientes legados pueden tener texto libre hasta que se les asigne)
+  aliasNum?: number;
+  // Archivado lógico (PR5c-3c): solo presentes si status === "archivado". Los escriben las transiciones de archivePatient.
+  archivadoEn?: unknown;   // Timestamp de Firestore (servidor)
+  archivadoPor?: string;   // uid del clínico
 }
 
 export interface MovementSummary {
@@ -187,6 +194,27 @@ export interface SessionRecord {
   coordination_score?: number;
   avg_delivery_time?: number;
   
+  // ─── CONTRATOS v2 (propuesta; ver firestore.rules.next) ────────────────────────
+  /** Segundos realmente pausados. `duration` es el tiempo ACTIVO; el total sale del registro de la sesión. */
+  pausedSeconds?: number;
+  /** Motivo de fin de un resultado interrumpido (parcial). */
+  endReason?: "cancelada_por_web" | "abandono" | "reinicio" | "error" | "sin_respuesta";
+  // Vault v2: eventos reales por tipo de láser (presented_*/hits_* con * en h_high h_mid h_low v_left v_right diag)
+  lasers_dodged?: number;
+  lasers_total?: number;
+  dodge_rate_percentage?: number;
+  avg_laser_resolution_time?: number;   // aparición → resolución del MISMO láser; no es tiempo de reacción
+  idx_motor_control?: number;           // índice interno del juego, no escala clínica
+  // City v2
+  accuracy?: number;
+  avg_target_interval?: number;         // intervalo entre recogidas consecutivas
+  left_avg_interval?: number;
+  right_avg_interval?: number;
+  idx_spatial_awareness?: number;
+  idx_orientation?: number;
+  idx_cervical_mobility?: number;
+  idx_visual_search?: number;
+
   // ─── METADATOS ─────────────────────────────────────────────────────────────
   fromVR?: boolean;
   game_type?: string;

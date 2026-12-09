@@ -33,7 +33,7 @@ export function PatientModal({ isOpen, onClose, patient, onSuccess }: PatientMod
         affectedSide: patient.affectedSide,
         diagnosis: patient.diagnosis,
         notes: patient.notes || "",
-        status: patient.status,
+        status: patient.status === "inactivo" ? "inactivo" : "activo", // un archivado no se edita
       });
       setSelectedColorIdx(patient.colorIdx);
     } else {
@@ -69,7 +69,9 @@ export function PatientModal({ isOpen, onClose, patient, onSuccess }: PatientMod
       };
 
       if (patient) {
-        await updatePatient(patient.id, patientData);
+        // Fase 5: la edición NO cambia el estado (Desactivar/Reactivar son operaciones propias; reglas.next lo exige).
+        const { status: _estado, ...sinEstado } = patientData;
+        await updatePatient(patient.id, sinEstado);
       } else {
         await addPatient(patientData);
       }
@@ -151,8 +153,8 @@ export function PatientModal({ isOpen, onClose, patient, onSuccess }: PatientMod
           />
         </div>
 
-        {/* Status */}
-        <div>
+        {/* Status: al EDITAR no se cambia aquí (Fase 5); solo se elige al crear */}
+        <div className={patient ? "opacity-50 pointer-events-none" : ""} title={patient ? "El estado se cambia con Desactivar / Reactivar en la lista" : undefined}>
           <label className="block text-sm font-medium text-slate-700 mb-2">
             Estado
           </label>

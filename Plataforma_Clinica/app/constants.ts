@@ -27,3 +27,11 @@ export const SESSION_TYPES = [
   "Fuerza",
 ];
 export const DURATIONS = [1, 3, 5, 10];
+
+/**
+ * La «Altura de objetivos» (heightMode) NO forma parte del contrato web/Quest: la sesión publicada no la lleva, así que el
+ * ejercicio la ignoraría. Se OCULTA en la interfaz de publicación (la lógica y los datos se conservan). Solo debe volver a
+ * `true` cuando (1) exista un campo acordado en el contrato web/Quest, (2) Codex lo reciba y lo aplique realmente en Godot y
+ * (3) se hayan probado sus valores y límites. Ver docs/design/CONTRATO_WEB_QUEST.md.
+ */
+export const ALTURA_EN_CONTRATO = false;

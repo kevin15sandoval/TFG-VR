@@ -19,7 +19,7 @@ import { generatePatientReport } from "./pdfReport";
 import type { Patient, SessionRecord, SessionConfig, Screen } from "./types";
 import {
   subscribePatients, subscribeSessions,
-  addPatient, updatePatient, deletePatient,
+  addPatient, updatePatient, archivePatient as deletePatient, // App.old.tsx es código muerto: el borrado se sustituyó por archivado (PR5c-3c)
   addSession, updateSession, seedIfEmpty, publishActiveSession,
   createDeviceLink, subscribeDeviceLink, sendSessionToDevice, db,
 } from "./db";
@@ -655,7 +655,7 @@ function PatientForm({ initial, usedColorIdxs, onSave, onClose }: {
   const [age, setAge] = useState(String(initial?.age ?? ""));
   const [affectedSide, setAffectedSide] = useState(initial?.affectedSide ?? "Izquierdo");
   const [diagnosis, setDiagnosis] = useState(initial?.diagnosis ?? DIAGNOSES[0]);
-  const [status, setStatus] = useState<"activo" | "inactivo">(initial?.status ?? "activo");
+  const [status, setStatus] = useState<"activo" | "inactivo">(initial?.status === "inactivo" ? "inactivo" : "activo");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
