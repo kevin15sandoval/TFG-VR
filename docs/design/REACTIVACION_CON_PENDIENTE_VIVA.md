@@ -1,6 +1,6 @@
 # Reactivación de un paciente con una sesión pendiente viva (investigación y propuesta; sin cambiar reglas)
 
-Estado: **propuesta, NO implementada.** Base: `app/patientArchive.ts`, `firestore.rules.next`, `docs/design/MEDICIONES_D3.md`.
+Estado: **propuesta, NO implementada.** Base: `app/domain/patientArchive.ts`, `firestore.rules.next`, `docs/design/MEDICIONES_D3.md`.
 
 ## Qué pasa hoy
 1. `desactivarPaciente` cancela de forma atómica **todas** las `pending` del paciente en las Quest **propias** del clínico y bloquea si hay `running`.

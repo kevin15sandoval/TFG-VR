@@ -1,4 +1,4 @@
-// PR5c-3b-2 - Operaciones de ciclo de vida de sesión de app/devices.ts contra Auth Emulator + Firestore Emulator con
+// PR5c-3b-2 - Operaciones de ciclo de vida de sesión de app/domain/devices.ts contra Auth Emulator + Firestore Emulator con
 // firestore.rules.next (NO desplegadas): publicación atómica registro + buzón, cancelar, solicitar cancelación, cierre
 // forzado, vencimiento, suscripciones, CONCURRENCIA (Promise.all) y PÉRDIDA DE CONEXIÓN / resultado desconocido.
 // Identidades REALES del emulador (fisios con email verificado creados con Admin SDK; Quest = Auth anónima real).
@@ -30,8 +30,8 @@ const DOCS = `http://${FS}/v1/projects/${PROJECT_ID}/databases/(default)/documen
 const NAME = (p) => `projects/${PROJECT_ID}/databases/(default)/documents/${p}`;
 const MIN = 60_000;
 
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const { generarPid } = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const { generarPid } = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 
 const apps = [];
 let adminApp, aAuth, aDb, n = 0;

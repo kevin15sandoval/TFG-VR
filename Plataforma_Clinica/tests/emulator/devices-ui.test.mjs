@@ -25,14 +25,14 @@ const PASSWORD = 'PruebaSintetica-123';
 const [FS_HOST, FS_PORT] = FS.split(':');
 const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const VM = await import(pathToFileURL(join(root, 'app', 'devicesViewModel.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const VM = await import(pathToFileURL(join(root, 'app', 'domain', 'devicesViewModel.ts')).href);
 
 // ════════════════════════════════════════════════════════════════════════════
 // 1. LÓGICA PURA (view-model)
 // ════════════════════════════════════════════════════════════════════════════
 describe('PR5c-2 view-model: errores', () => {
-  const fuente = readFileSync(join(root, 'app', 'devices.ts'), 'utf8');
+  const fuente = readFileSync(join(root, 'app', 'domain', 'devices.ts'), 'utf8');
   const bloque = /export type CodigoErrorDispositivo =([\s\S]*?);/.exec(fuente)[1];
   const todos = [...bloque.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
 

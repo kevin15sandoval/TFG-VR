@@ -11,22 +11,22 @@ import {
   Loader2, LogOut, Menu,
 } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
-import { logout } from "./auth";
-import { pacienteArchivado, reescribirSesiones, sesionesDePaciente, contarSesionesAmbiguas, TEXTO_SESION_AMBIGUA } from "./patientIdentity";
+import { logout } from "./services/auth";
+import { pacienteArchivado, reescribirSesiones, sesionesDePaciente, contarSesionesAmbiguas, TEXTO_SESION_AMBIGUA } from "./domain/patientIdentity";
 import {
   LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
-import { generatePatientReport } from "./pdfReport";
-import type { Patient, SessionRecord, SessionConfig, Screen } from "./types";
+import { generatePatientReport } from "./services/pdfReport";
+import type { Patient, SessionRecord, SessionConfig, Screen } from "./domain/types";
 import {
   subscribePatients, subscribeSessions,
   addPatient, updatePatient, archivePatient, deactivatePatient, reactivatePatient,
   updateSession,
   createDeviceLink, subscribeDeviceLink, db,
-} from "./db";
+} from "./services/db";
 import { collection, query, where, limit, onSnapshot } from "firebase/firestore";
-import { sinPropagar, crearGuardaEnCurso } from "./cardActions";
+import { sinPropagar, crearGuardaEnCurso } from "./domain/cardActions";
 
 // INC-02: evita el doble envío de «Archivar» (una segunda petición con el mismo id mientras la primera sigue en curso se ignora).
 const guardaArchivado = crearGuardaEnCurso();
@@ -52,7 +52,7 @@ import {
   normalizeAll, sumDuration, formatTotalDuration, durationNotice, originLabel, formatRawDuration,
   type HistoryRange,
 } from "./utils/sessionHistory";
-import { AVATAR_COLORS, SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS, ALTURA_EN_CONTRATO } from "./constants";
+import { AVATAR_COLORS, SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS, ALTURA_EN_CONTRATO } from "./domain/constants";
 import { GAME_CONFIG_FIELDS, getGameConfig, getGameInfo } from "./config/gameConfig";
 import { AvatarIcon, Badge, ProgressBar } from "./components/shared";
 

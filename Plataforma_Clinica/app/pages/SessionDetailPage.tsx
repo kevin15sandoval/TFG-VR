@@ -1,4 +1,4 @@
-import type { SessionRecord } from "../types";
+import type { SessionRecord } from "../domain/types";
 
 interface SessionDetailPageProps {
   session: SessionRecord;

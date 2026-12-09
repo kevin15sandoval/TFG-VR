@@ -1,5 +1,5 @@
 import { cx } from "../../utils/helpers";
-import { AVATAR_COLORS } from "../../constants";
+import { AVATAR_COLORS } from "../../domain/constants";
 
 interface AvatarIconProps {
   initials: string;

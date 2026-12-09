@@ -1,4 +1,4 @@
-// PR5c-3b-2 - Pruebas PURAS (sin emulador) del ciclo de vida en app/devices.ts: estadoVista, generarSessionId,
+// PR5c-3b-2 - Pruebas PURAS (sin emulador) del ciclo de vida en app/domain/devices.ts: estadoVista, generarSessionId,
 // validación de la sesión que ve la Quest, motivo del cierre forzado, constantes y mapa de errores del ViewModel.
 // Datos SINTÉTICOS. Las validaciones previas al acceso a Firestore se prueban con un `db` falso que revienta si se usa.
 import { describe, it } from 'node:test';
@@ -7,9 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
-const V = await import(pathToFileURL(join(root, 'app', 'devicesViewModel.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
+const V = await import(pathToFileURL(join(root, 'app', 'domain', 'devicesViewModel.ts')).href);
 
 const MIN = 60_000;
 const PID = I.generarPid();

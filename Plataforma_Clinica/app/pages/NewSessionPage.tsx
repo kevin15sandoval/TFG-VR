@@ -3,7 +3,7 @@ import {
   Search, ArrowRight, ArrowLeft, CheckCircle, Calendar, Timer, Hand,
   Zap, Layers, Target, User, Headset
 } from "lucide-react";
-import type { Patient, SessionRecord, SessionConfig } from "../types";
+import type { Patient, SessionRecord, SessionConfig } from "../domain/types";
 import { Card, Badge, AvatarIcon } from "../components/shared";
 import { cx } from "../utils/helpers";
 import {
@@ -11,7 +11,7 @@ import {
 } from "../config/gameConfig";
 import {
   SIDES, DIFFICULTIES, HEIGHTS, SESSION_TYPES, DURATIONS, ALTURA_EN_CONTRATO
-} from "../constants";
+} from "../domain/constants";
 import {
   DEFAULT_CONFIG,
   StepIndicator,

@@ -84,7 +84,7 @@ Guardar métricas terapéuticas específicas de Urban Attention Quest en Firesto
 
 **Archivos modificados:**
 - `scripts/firebase_manager.gd` - Función `_add_city_fields()`
-- `Plataforma_Clinica/app/types.ts` - Interface `SessionRecord`
+- `Plataforma_Clinica/app/domain/types.ts` - Interface `SessionRecord`
 
 ---
 

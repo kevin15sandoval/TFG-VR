@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
 import { X, Save } from "lucide-react";
-import type { Patient } from "../../types";
+import type { Patient } from "../../domain/types";
 import { Modal, Badge } from "../shared";
-import { SIDES, AVATAR_COLORS } from "../../constants";
-import { addPatient, updatePatient } from "../../db";
+import { SIDES, AVATAR_COLORS } from "../../domain/constants";
+import { addPatient, updatePatient } from "../../services/db";
 import { cx, getInitials } from "../../utils/helpers";
 
 interface PatientModalProps {

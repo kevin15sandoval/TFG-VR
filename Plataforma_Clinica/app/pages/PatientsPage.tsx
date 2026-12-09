@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { Search, Users, Plus, Pencil, Trash2, PlayCircle, User } from "lucide-react";
-import type { Patient } from "../types";
+import type { Patient } from "../domain/types";
 import { Card, Badge, ProgressBar, AvatarIcon } from "../components/shared";
 import {
   Modal,

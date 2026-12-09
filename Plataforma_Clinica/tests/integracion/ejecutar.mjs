@@ -32,9 +32,9 @@ const QUEST = process.env.QUEST_PROJECT ?? join(root, '..', '..', 'TFG-VR-clinic
 if (!/^127\.0\.0\.1:\d+$/.test(FS) || !/^127\.0\.0\.1:\d+$/.test(AUTH)) throw new Error('solo emulador local');
 if (!existsSync(GODOT) || !existsSync(join(QUEST, 'project.godot'))) throw new Error(`Falta GODOT_EXE (${GODOT}) o QUEST_PROJECT (${QUEST})`);
 
-const P = await import(pathToFileURL(join(root, 'app', 'sessionPublish.ts')).href);
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const P = await import(pathToFileURL(join(root, 'app', 'services', 'sessionPublish.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 
 // ---------------------------------------------------------------- cliente Godot por pasos
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -223,7 +223,7 @@ describe('INTEGRACIÓN REAL web -> emulador (reglas reales) -> Godot -> web', ()
 
   it('PACIENTE DESACTIVADO: la web cancela las pendientes y la Quest no las inicia; no se puede publicar para un inactivo', async () => {
     const p = await pub(FA, 'p2', devA);
-    const { desactivarPaciente } = await import(pathToFileURL(join(root, 'app', 'patientArchive.ts')).href);
+    const { desactivarPaciente } = await import(pathToFileURL(join(root, 'app', 'domain', 'patientArchive.ts')).href);
     const r = await desactivarPaciente({ db: FA.db, pacienteId: 'p2', uid: FA.uid });
     assert.deepEqual(r.sesionesCanceladas, [`${devA}/${p.sessionId}`]);
     const j = (await quest('A', 'jugar')).json; assert.equal(j.estado, 'no_disponible');

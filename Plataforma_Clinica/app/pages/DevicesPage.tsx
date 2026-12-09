@@ -10,8 +10,8 @@ import {
 } from "lucide-react";
 import { Card, Badge } from "../components/shared";
 import { cx } from "../utils/helpers";
-import { dispositivos as servicioPorDefecto } from "../devicesService";
-import type { ServicioDispositivos } from "../devices";
+import { dispositivos as servicioPorDefecto } from "../services/devicesService";
+import type { ServicioDispositivos } from "../domain/devices";
 import {
   TEXTOS, NOTA_VINCULADA_NO_CONECTADA, MAX_ALIAS,
   limpiarEntradaCodigo, mostrarCodigo, validarCodigoEntrada, validarAliasEntrada,
@@ -19,7 +19,7 @@ import {
   errorAVista, estadoDePantalla, esperarConLimite, coincideEsperado,
   LIMITE_ESPERA_MS, TEMPORIZADOR_REAL, TEXTOS_DESCONOCIDO,
   type DispositivoVista, type ErrorVista, type OperacionDispositivo, type Pendiente, type ResultadoOperacion, type Temporizador,
-} from "../devicesViewModel";
+} from "../domain/devicesViewModel";
 
 // ── Clases comunes ────────────────────────────────────────────────────────────
 

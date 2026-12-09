@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Brain, Mail, Lock, Eye, EyeOff, Loader2, ArrowRight, KeyRound, Info } from "lucide-react";
-import { login, resetPassword, authErrorMsg } from "./auth";
+import { login, resetPassword, authErrorMsg } from "../../services/auth";
 
 type AuthView = "login" | "reset";
 

@@ -3,7 +3,7 @@ import { Download, Filter, Calendar, Trophy, Award, Activity, TrendingUp } from 
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
-import type { Patient, SessionRecord } from "../types";
+import type { Patient, SessionRecord } from "../domain/types";
 import { Card, Badge, ProgressBar, AvatarIcon } from "../components/shared";
 import { cx } from "../utils/helpers";
 import { Paginacion, usePagination } from "../App";

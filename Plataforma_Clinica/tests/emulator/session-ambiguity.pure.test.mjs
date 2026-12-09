@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 const H = await import(pathToFileURL(join(root, 'app', 'utils', 'sessionHistory.ts')).href);
 const leer = (...p) => readFileSync(join(root, 'app', ...p), 'utf8');
 

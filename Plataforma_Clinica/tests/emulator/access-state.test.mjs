@@ -1,4 +1,4 @@
-// PR5b - Pruebas de la lógica pura de acceso (app/accessState.ts): resolverAcceso, clasificarErrorAcceso,
+// PR5b - Pruebas de la lógica pura de acceso (app/domain/accessState.ts): resolverAcceso, clasificarErrorAcceso,
 // obtenerEstadoAcceso con dobles (sin red) y decidirPantalla (decisión de main.tsx). Datos sintéticos.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const mod = await import(pathToFileURL(join(root, 'app', 'accessState.ts')).href);
+const mod = await import(pathToFileURL(join(root, 'app', 'domain', 'accessState.ts')).href);
 const { resolverAcceso, clasificarErrorAcceso, obtenerEstadoAcceso, reevaluarTrasVerificar, decidirPantalla, guardActivo } = mod;
 
 const U = (o = {}) => ({ uid: 'u1', isAnonymous: false, emailVerified: true, ...o });
@@ -212,7 +212,14 @@ describe('decidirPantalla (decisión de main.tsx) y flag VITE_ACCESS_GUARD', () 
 });
 
 describe('análisis estático: sin lecturas antes de rol_ok y sin registro público', () => {
-  const src = (f) => readFileSync(join(root, 'app', f), 'utf8');
+  const carpeta = {
+    'accessState.ts': 'domain',
+    'accessData.ts': 'services',
+    'auth.ts': 'services',
+    'AccessGuard.tsx': 'components/auth',
+    'AuthScreen.tsx': 'components/auth',
+  };
+  const src = (f) => readFileSync(join(root, 'app', ...(carpeta[f] ? carpeta[f].split('/') : []), f), 'utf8');
   const sinComentarios = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
   it('accessState.ts no importa nada (ni firebase, ni React, ni módulos de la app)', () => {

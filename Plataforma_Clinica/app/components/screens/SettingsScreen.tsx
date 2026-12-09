@@ -2,7 +2,7 @@ import { useState } from "react";
 import { LogOut, Bell, Monitor, User, Shield } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { Card, Badge } from "../shared";
-import { logout } from "../../auth";
+import { logout } from "../../services/auth";
 
 interface SettingsScreenProps {
   user: FirebaseUser | null;

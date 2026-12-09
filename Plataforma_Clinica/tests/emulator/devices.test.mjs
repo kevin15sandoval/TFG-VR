@@ -1,4 +1,4 @@
-// PR5c-1 - Operaciones de dispositivos (app/devices.ts) contra Auth Emulator + Firestore Emulator con las reglas
+// PR5c-1 - Operaciones de dispositivos (app/domain/devices.ts) contra Auth Emulator + Firestore Emulator con las reglas
 // firestore.rules.next. Identidades REALES del emulador (email/contraseña verificados por Admin SDK; la Quest =
 // Auth anónima real). Solo proyecto demo-tfg-vr y datos SINTÉTICOS. Se ejecuta con `pnpm test:emulator`.
 import { describe, it, before, after } from 'node:test';
@@ -26,8 +26,8 @@ const PASSWORD = 'PruebaSintetica-123';
 const [FS_HOST, FS_PORT] = FS.split(':');
 const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const { generarPid, identificadorParaQuest } = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const { generarPid, identificadorParaQuest } = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 const generarSessionId = D.generarSessionId;
 
 const apps = [];

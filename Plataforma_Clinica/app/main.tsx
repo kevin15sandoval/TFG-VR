@@ -2,11 +2,11 @@ import { StrictMode, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import type { User } from "firebase/auth";
-import { onAuthChange, logout } from "./auth";
-import AuthScreen from "./AuthScreen";
+import { onAuthChange, logout } from "./services/auth";
+import AuthScreen from "./components/auth/AuthScreen";
 import App from "./App";
-import AccessGuard, { AnonimoBloqueado } from "./AccessGuard";
-import { decidirPantalla } from "./accessState";
+import AccessGuard, { AnonimoBloqueado } from "./components/auth/AccessGuard";
+import { decidirPantalla } from "./domain/accessState";
 import "../styles/index.css";
 
 function Root() {

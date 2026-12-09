@@ -19,8 +19,8 @@
 //      resultado desconocido y se pide al usuario revisar el estado antes de repetir.
 // No se envía heightMode: no forma parte del contrato (el camino antiguo tampoco lo enviaba).
 import { doc, getDocFromServer, type Firestore } from "firebase/firestore";
-import { asegurarIdentidadPaciente, exigirPacienteActivo, identificadorParaQuest } from "./patientIdentity.ts";
-import { ErrorDispositivo, JUEGOS_VALIDOS, MARGEN_RELOJ_MS, validarSesionParaDispositivo, type JuegoId, type SesionParaDispositivo, type RegistroVista, type DispositivoVista } from "./devices.ts";
+import { asegurarIdentidadPaciente, exigirPacienteActivo, identificadorParaQuest } from "../domain/patientIdentity.ts";
+import { ErrorDispositivo, JUEGOS_VALIDOS, MARGEN_RELOJ_MS, validarSesionParaDispositivo, type JuegoId, type SesionParaDispositivo, type RegistroVista, type DispositivoVista } from "../domain/devices.ts";
 
 export type CodigoErrorPublicacion =
   | "config_invalida"        // falta paciente, Quest o juego

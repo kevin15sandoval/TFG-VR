@@ -1,12 +1,12 @@
 // PANTALLA HUÉRFANA (documentado, decisión del autor: se conserva por ahora). No está montada en ninguna ruta de App.tsx (solo se
 // exporta desde components/screens/index.ts) y su envío fue retirado: lanza error. La publicación real vive en «Nueva sesión» ->
-// ConnectDevicePage -> publicarSesionClinica (app/sessionPublish.ts). Propuesta: eliminarla en una limpieza posterior y reversible,
+// ConnectDevicePage -> publicarSesionClinica (app/services/sessionPublish.ts). Propuesta: eliminarla en una limpieza posterior y reversible,
 // junto con App.old.tsx y ResultsPage.backup.tsx, con aprobación del autor.
 import { useState, useMemo } from "react";
 import { Headset, Loader2, CheckCircle, X } from "lucide-react";
-import type { Patient, SessionConfig } from "../../types";
+import type { Patient, SessionConfig } from "../../domain/types";
 import { Card, Badge } from "../shared";
-import { SIDES, DIFFICULTIES, DURATIONS, SESSION_TYPES } from "../../constants";
+import { SIDES, DIFFICULTIES, DURATIONS, SESSION_TYPES } from "../../domain/constants";
 import { MINIGAMES } from "../../config/gameConfig";
 import { cx } from "../../utils/helpers";
 

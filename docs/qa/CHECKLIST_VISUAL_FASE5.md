@@ -10,7 +10,7 @@ Todo es **local, con emuladores y datos sintéticos**. Sin Firebase real, sin de
 
 ## 2. Arranque exacto (3 ventanas de PowerShell)
 
-> Los puertos **8080 y 9099 son fijos** en la web (`app/firebase.ts`). **No ejecutes `npm run test:emulator`/`test:rules` a la vez**: comparten puertos y se pisan los datos.
+> Los puertos **8080 y 9099 son fijos** en la web (`app/services/firebase.ts`). **No ejecutes `npm run test:emulator`/`test:rules` a la vez**: comparten puertos y se pisan los datos.
 
 **Ventana 1 — emuladores** (reglas candidatas `firestore.rules.next`, no las de producción)
 ```powershell

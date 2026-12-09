@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, Download, Filter, Calendar, Trophy, Target, TrendingUp } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
-import type { Patient, SessionRecord } from "../../types";
+import type { Patient, SessionRecord } from "../../domain/types";
 import { Card, Badge } from "../shared";
 import { formatDate, cx, toDate } from "../../utils/helpers";
 import { usePagination } from "../../hooks/usePagination";
-import { generatePatientReport } from "../../pdfReport";
+import { generatePatientReport } from "../../services/pdfReport";
 
 interface HistoryScreenProps {
   patient: Patient | null;

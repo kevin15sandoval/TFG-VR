@@ -4,7 +4,7 @@
 //
 // Modo emulador (solo desarrollo): VITE_USE_EMULATORS=true con `vite` (DEV). Usa el proyecto demo
 // "demo-tfg-vr", conecta Auth (127.0.0.1:9099) y Firestore (127.0.0.1:8080) y NO inicializa Analytics.
-// En un build de producción esa variable provoca un error en el arranque (ver app/emulators.ts).
+// En un build de producción esa variable provoca un error en el arranque (ver app/services/emulators.ts).
 
 import { initializeApp } from "firebase/app";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
