@@ -1,4 +1,4 @@
-// PR5a - Pruebas de la infraestructura de emuladores: guard de app/emulators.ts, seguridad del seed sintético
+// PR5a - Pruebas de la infraestructura de emuladores: guard de app/services/emulators.ts, seguridad del seed sintético
 // (no ejecutable contra producción) y resultado del seed cargando firestore.rules.next. Solo emulador local,
 // proyecto ficticio demo-tfg-vr, datos sintéticos. Se ejecuta con `pnpm test:emulator` (firebase.emulator.json).
 import { describe, it, before, after } from 'node:test';
@@ -24,9 +24,9 @@ function runSeed(extraEnv) {
 }
 const LOCAL_ENV = { FIRESTORE_EMULATOR_HOST: FS, FIREBASE_AUTH_EMULATOR_HOST: AUTH };
 
-const { shouldUseEmulators } = await import(pathToFileURL(join(root, 'app', 'emulators.ts')).href);
+const { shouldUseEmulators } = await import(pathToFileURL(join(root, 'app', 'services', 'emulators.ts')).href);
 
-describe('guard de app/emulators.ts (shouldUseEmulators)', () => {
+describe('guard de app/services/emulators.ts (shouldUseEmulators)', () => {
 
   it('sin variable o distinta de "true": false, en DEV y en build', () => {
     for (const DEV of [true, false, undefined]) {
@@ -43,7 +43,7 @@ describe('guard de app/emulators.ts (shouldUseEmulators)', () => {
     assert.throws(() => shouldUseEmulators({ VITE_USE_EMULATORS: 'true' }), /no está permitido/);
   });
   it('firebase.ts usa el guard y solo conecta emuladores con import.meta.env.DEV estático', () => {
-    const src = readFileSync(join(root, 'app', 'firebase.ts'), 'utf8');
+    const src = readFileSync(join(root, 'app', 'services', 'firebase.ts'), 'utf8');
     assert.match(src, /shouldUseEmulators\(/);
     assert.match(src, /if \(import\.meta\.env\.DEV && useEmulators\) \{\s*connectAuthEmulator[\s\S]*connectFirestoreEmulator/);
   });

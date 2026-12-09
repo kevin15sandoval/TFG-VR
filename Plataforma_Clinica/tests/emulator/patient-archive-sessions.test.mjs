@@ -26,9 +26,9 @@ const [FS_HOST, FS_PORT] = FS.split(':');
 const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MIN = 60_000;
 
-const A = await import(pathToFileURL(join(root, 'app', 'patientArchive.ts')).href);
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const { generarPid } = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const A = await import(pathToFileURL(join(root, 'app', 'domain', 'patientArchive.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const { generarPid } = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 
 const apps = [];
 let adminApp, aAuth, aDb, n = 0, nd = 0;

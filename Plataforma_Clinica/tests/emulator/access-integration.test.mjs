@@ -1,7 +1,7 @@
 // PR5b - Integración REAL del guard de acceso contra Auth Emulator + Firestore Emulator (reglas firestore.rules.next).
 // Identidades reales: sign-in con email/contraseña del seed y signInAnonymously real (la gafa), con el SDK web de
 // Firebase, sin tokens simulados ni suplantación. Usa la MISMA ruta de código que AccessGuard:
-// obtenerEstadoAcceso / reevaluarTrasVerificar (app/accessState.ts) + leerRolUsuario (app/accessData.ts).
+// obtenerEstadoAcceso / reevaluarTrasVerificar (app/domain/accessState.ts) + leerRolUsuario (app/services/accessData.ts).
 // Solo emulador local, proyecto ficticio demo-tfg-vr, datos sintéticos. Se ejecuta con `pnpm test:emulator`.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,8 +25,8 @@ const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
 const PASSWORD = 'PruebaSintetica-123';
 const [FS_HOST, FS_PORT] = FS.split(':');
 
-const { obtenerEstadoAcceso, reevaluarTrasVerificar } = await import(pathToFileURL(join(root, 'app', 'accessState.ts')).href);
-const { leerRolUsuario } = await import(pathToFileURL(join(root, 'app', 'accessData.ts')).href);
+const { obtenerEstadoAcceso, reevaluarTrasVerificar } = await import(pathToFileURL(join(root, 'app', 'domain', 'accessState.ts')).href);
+const { leerRolUsuario } = await import(pathToFileURL(join(root, 'app', 'services', 'accessData.ts')).href);
 
 // Ejecuta el seeder SIN bloquear el bucle de eventos. Con spawnSync (varios segundos) el cliente fetch no puede descartar las
 // conexiones keep-alive que el emulador de Auth cierra por inactividad (~5 s) y la primera petición posterior las reutiliza y falla

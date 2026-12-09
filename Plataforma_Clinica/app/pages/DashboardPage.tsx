@@ -1,7 +1,7 @@
 import {
   Users, Activity, Timer, TrendingUp, Plus, Calendar, ChevronRight
 } from "lucide-react";
-import type { Patient, SessionRecord } from "../types";
+import type { Patient, SessionRecord } from "../domain/types";
 import { Card, Badge, ProgressBar, AvatarIcon } from "../components/shared";
 import { cx } from "../utils/helpers";
 

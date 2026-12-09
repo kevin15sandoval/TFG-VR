@@ -1,4 +1,4 @@
-// PR5c-3a - Pruebas PURAS de app/patientIdentity.ts (sin emulador): pid, alias, resolución pid -> paciente,
+// PR5c-3a - Pruebas PURAS de app/domain/patientIdentity.ts (sin emulador): pid, alias, resolución pid -> paciente,
 // reescritura de sesiones y contrato de privacidad hacia la Quest. Datos SINTÉTICOS.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
 
 const RE_B64URL_22 = /^[A-Za-z0-9_-]{22}$/;
 

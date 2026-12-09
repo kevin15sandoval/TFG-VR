@@ -3,10 +3,10 @@ import {
   Users, Activity, TrendingUp, Trophy, 
   ChevronRight, Calendar, Target, BarChart3 
 } from "lucide-react";
-import type { Patient, SessionRecord } from "../../types";
+import type { Patient, SessionRecord } from "../../domain/types";
 import { Card, Badge } from "../shared";
 import { cx, formatDate, toDate } from "../../utils/helpers";
-import { AVATAR_COLORS } from "../../constants";
+import { AVATAR_COLORS } from "../../domain/constants";
 
 interface DashboardScreenProps {
   patients: Patient[];

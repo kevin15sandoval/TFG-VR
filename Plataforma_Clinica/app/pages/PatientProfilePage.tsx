@@ -5,13 +5,13 @@ import {
   Clock, Zap, CheckCircle
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import type { Patient, SessionRecord } from "../types";
+import type { Patient, SessionRecord } from "../domain/types";
 import { Card, AvatarIcon, Badge } from "../components/shared";
 import { cx, formatDate } from "../utils/helpers";
-import { AVATAR_COLORS } from "../constants";
+import { AVATAR_COLORS } from "../domain/constants";
 import { MINIGAMES } from "../config/gameConfig";
-import { generatePatientReport } from "../pdfReport";
-import { sesionesDePaciente, pacienteArchivado } from "../patientIdentity";
+import { generatePatientReport } from "../services/pdfReport";
+import { sesionesDePaciente, pacienteArchivado } from "../domain/patientIdentity";
 import { normalizeSession, sumDuration, formatTotalDuration, durationNotice, formatRawDuration } from "../utils/sessionHistory";
 
 interface PatientProfilePageProps {

@@ -3,8 +3,8 @@
 
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { Patient, SessionRecord } from "./types";
-import { durationKpi, formatRawDuration } from "./utils/sessionHistory";
+import type { Patient, SessionRecord } from "../domain/types";
+import { durationKpi, formatRawDuration } from "../utils/sessionHistory";
 
 export function generatePatientReport(patient: Patient, sessions: SessionRecord[]): void {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });

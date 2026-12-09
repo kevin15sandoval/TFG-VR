@@ -1,9 +1,9 @@
 import { useState, useMemo } from "react";
 import { Plus, Search, Eye, Pencil, Trash2, TrendingUp } from "lucide-react";
-import type { Patient } from "../../types";
+import type { Patient } from "../../domain/types";
 import { Card, Badge, AvatarIcon } from "../shared";
 import { cx, getInitials } from "../../utils/helpers";
-import { AVATAR_COLORS } from "../../constants";
+import { AVATAR_COLORS } from "../../domain/constants";
 import { usePagination } from "../../hooks/usePagination";
 
 interface PatientsScreenProps {

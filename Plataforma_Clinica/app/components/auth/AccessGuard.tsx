@@ -5,11 +5,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onIdTokenChanged, type User } from "firebase/auth";
 import { Loader2, LogOut, MailCheck, RefreshCw, ShieldAlert, WifiOff, Clock, UserX } from "lucide-react";
-import { auth, db } from "./firebase";
-import { logout, reenviarVerificacion, authErrorMsg } from "./auth";
+import { auth, db } from "../../services/firebase";
+import { logout, reenviarVerificacion, authErrorMsg } from "../../services/auth";
 import { AuthLayout } from "./AuthScreen";
-import { obtenerEstadoAcceso, reevaluarTrasVerificar, type DepsAcceso, type ResultadoAcceso } from "./accessState";
-import { leerRolUsuario } from "./accessData";
+import { obtenerEstadoAcceso, reevaluarTrasVerificar, type DepsAcceso, type ResultadoAcceso } from "../../domain/accessState";
+import { leerRolUsuario } from "../../services/accessData";
 
 const ESPERA_REENVIO_S = 60;
 const btnPrimario =

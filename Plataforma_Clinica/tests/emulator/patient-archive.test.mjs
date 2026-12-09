@@ -23,9 +23,9 @@ const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
 const PASSWORD = 'PruebaSintetica-123';
 const [FS_HOST, FS_PORT] = FS.split(':');
 
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 // El módulo de archivado se crea en la fase de implementación: si aún no existe, cada prueba falla por separado.
-const A = await import(pathToFileURL(join(root, 'app', 'patientArchive.ts')).href).catch(() => ({}));
+const A = await import(pathToFileURL(join(root, 'app', 'domain', 'patientArchive.ts')).href).catch(() => ({}));
 
 const apps = [];
 let adminApp, aAuth, aDb, n = 0;

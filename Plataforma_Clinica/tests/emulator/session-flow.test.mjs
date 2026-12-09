@@ -1,4 +1,4 @@
-// PR6 web - publicarSesionClinica (app/sessionPublish.ts) contra el emulador con el servicio REAL y firestore.rules.next.
+// PR6 web - publicarSesionClinica (app/services/sessionPublish.ts) contra el emulador con el servicio REAL y firestore.rules.next.
 // Solo emulador local (demo-tfg-vr), datos sintéticos.
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,9 +18,9 @@ const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
 const PASSWORD = 'PruebaSintetica-123';
 const [FS_HOST, FS_PORT] = FS.split(':');
 
-const P = await import(pathToFileURL(join(root, 'app', 'sessionPublish.ts')).href);
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const P = await import(pathToFileURL(join(root, 'app', 'services', 'sessionPublish.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 
 let adminApp, aAuth, aDb, n = 0, nd = 0, A, B;
 const apps = [];

@@ -1,4 +1,4 @@
-// PR5c-3a - app/patientIdentity.ts contra Auth Emulator + Firestore Emulator con firestore.rules.next (NO desplegadas).
+// PR5c-3a - app/domain/patientIdentity.ts contra Auth Emulator + Firestore Emulator con firestore.rules.next (NO desplegadas).
 // SDK web REAL (runTransaction), identidades REALES del emulador (email verificado por Admin SDK; Quest = anónimo real).
 // Solo proyecto demo-tfg-vr y datos SINTÉTICOS. Se ejecuta con `pnpm test:emulator`.
 import { describe, it, before, after, beforeEach } from 'node:test';
@@ -24,8 +24,8 @@ const PASSWORD = 'PruebaSintetica-123';
 const [FS_HOST, FS_PORT] = FS.split(':');
 const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
 
 const apps = [];
 let adminApp, aAuth, aDb, n = 0;

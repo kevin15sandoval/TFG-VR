@@ -22,7 +22,7 @@ const [FS_HOST, FS_PORT] = FS.split(':');
 const PASSWORD = 'PruebaSintetica-123';
 
 const B = await import(pathToFileURL(SCRIPT).href);
-const D = await import(pathToFileURL(join(root, 'app', 'devices.ts')).href);
+const D = await import(pathToFileURL(join(root, 'app', 'domain', 'devices.ts')).href);
 
 const pidDe = (n) => `pid${String(n).padStart(19, 'x')}`;
 const alias = (n) => `P-${String(n).padStart(3, '0')}`;

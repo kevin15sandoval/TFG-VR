@@ -1,4 +1,4 @@
-// INC-01 / INC-02 (UI) - Pruebas PURAS de app/cardActions.ts y de su uso en App.tsx. Sin emulador, sin dependencias.
+// INC-01 / INC-02 (UI) - Pruebas PURAS de app/domain/cardActions.ts y de su uso en App.tsx. Sin emulador, sin dependencias.
 // No hay harness de componentes en el repo (sin jsdom/testing-library y no se añaden). Por eso la lógica se extrae a
 // funciones puras y aquí se comprueba (a) su comportamiento y (b) que los botones de la tarjeta la usan (análisis de
 // fuente). La verificación completa de navegador (clic real, diálogo que persiste) se hizo con Chrome headless por CDP
@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const C = await import(pathToFileURL(join(root, 'app', 'cardActions.ts')).href).catch(() => ({}));
+const C = await import(pathToFileURL(join(root, 'app', 'domain', 'cardActions.ts')).href).catch(() => ({}));
 
 describe('sinPropagar (INC-01)', () => {
   it('detiene la propagación del evento y ejecuta la acción exactamente una vez', () => {

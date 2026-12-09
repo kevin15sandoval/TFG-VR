@@ -1,4 +1,4 @@
-// PR5c-3c - Pruebas PURAS (sin emulador) de resolución de identidades y reglas de archivado en app/patientIdentity.ts.
+// PR5c-3c - Pruebas PURAS (sin emulador) de resolución de identidades y reglas de archivado en app/domain/patientIdentity.ts.
 // Casos: 1 pacientes antiguos (patientId = id de Firestore), 2 nuevos (pid), 3 identificadores vacíos/inexistentes,
 // 4 asociaciones ambiguas/duplicadas (se DETECTAN, nunca se resuelven por aproximación), 5 archivados conservados,
 // 7 un archivado no puede recibir sesiones nuevas. Datos SINTÉTICOS.
@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const I = await import(pathToFileURL(join(root, 'app', 'patientIdentity.ts')).href);
+const I = await import(pathToFileURL(join(root, 'app', 'domain', 'patientIdentity.ts')).href);
 
 const PID1 = 'pidxxxxxxxxxxxxxxxxx01';
 const PID2 = 'pidxxxxxxxxxxxxxxxxx02';
@@ -197,7 +197,7 @@ describe('7. un archivado no puede recibir sesiones nuevas (servicio)', () => {
 describe('decidirSesion (archivado): pura sobre status, sin reloj', () => {
   let AR;
   it('carga el módulo sin depender de devices.ts', async () => {
-    AR = await import(pathToFileURL(join(root, 'app', 'patientArchive.ts')).href);
+    AR = await import(pathToFileURL(join(root, 'app', 'domain', 'patientArchive.ts')).href);
     assert.equal(typeof AR.decidirSesion, 'function');
   });
   it('pending -> cancelar siempre, con venceEn pasado, futuro o ausente', () => {

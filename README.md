@@ -26,12 +26,26 @@ El punto de entrada es `HubWorld.tscn`, desde el que se lanzan los cuatro juegos
 scenes/              lógica y escenas de juego
 scripts/             sistemas globales (GameManager, Firebase, XR…)
 models/              modelos 3D y texturas
-Plataforma_Clinica/  aplicación web (React + Firebase)
+Plataforma_Clinica/  aplicación web (React + Firebase), ver abajo
 DOCUMENTACION_TFG/   capítulos de la memoria
 docs/                estado del proyecto, issues y diagramas
 docs/archivo/        notas históricas de desarrollo
 tools/               scripts auxiliares (.bat/.ps1) de verificación, logs y exportación
 tests/               pruebas de regresión
+```
+
+### Plataforma clínica (`Plataforma_Clinica/`)
+
+```
+app/
+  pages/             páginas (rutas)
+  components/        screens, modals, shared, auth y ui
+  services/          Firebase, autenticación, base de datos, publicación de sesión, PDF
+  domain/            tipos, constantes y lógica de negocio (pacientes, dispositivos, acceso)
+  hooks/ utils/      hooks y utilidades
+scripts/             siembra de datos, mediciones y comprobaciones visuales
+tests/               pruebas de reglas, emulador e integración
+docs/archivo/        notas y código antiguo archivados
 ```
 
 ## Cómo ejecutarlo

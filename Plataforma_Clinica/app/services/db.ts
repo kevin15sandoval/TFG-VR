@@ -8,10 +8,10 @@ import {
   Timestamp, writeBatch, getDocs, where, limit,
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
-import { archivarPaciente, desactivarPaciente } from "./patientArchive";
-import { exigirPacienteActivo } from "./patientIdentity";
-import { sortRawSessionsDesc } from "./utils/sessionHistory";
-import type { Patient, SessionRecord, SessionConfig } from "./types";
+import { archivarPaciente, desactivarPaciente } from "../domain/patientArchive";
+import { exigirPacienteActivo } from "../domain/patientIdentity";
+import { sortRawSessionsDesc } from "../utils/sessionHistory";
+import type { Patient, SessionRecord, SessionConfig } from "../domain/types";
 
 // Re-exportar db para uso externo
 export { db };
@@ -50,7 +50,7 @@ export async function updatePatient(id: string, data: Partial<Omit<Patient, "id"
 
 /**
  * Archivar paciente (PR5c-3c). Sustituye al borrado en cascada: el paciente y TODAS sus sesiones se conservan;
- * solo cambia status -> 'archivado' (+ archivadoEn/archivadoPor). Ver app/patientArchive.ts y firestore.rules.next.
+ * solo cambia status -> 'archivado' (+ archivadoEn/archivadoPor). Ver app/domain/patientArchive.ts y firestore.rules.next.
  * Requiere que firestore.rules.next esté desplegada: con las reglas ACTUALES el estado 'archivado' no es válido.
  */
 export async function archivePatient(id: string) {
@@ -200,11 +200,11 @@ export async function seedIfEmpty(
 /**
  * RETIRADA (PR6 web). Escribía en sesion_activa/current de la raíz con patientName y el id interno de Firestore: incumple el
  * contrato de privacidad (la Quest solo recibe pid + alias) y firestore.rules.next la deniega. Usar publicarSesionClinica
- * (app/sessionPublish.ts), que publica por dispositivo con publicarSesionEnDispositivo. Se conserva el nombre para no romper
+ * (app/services/sessionPublish.ts), que publica por dispositivo con publicarSesionEnDispositivo. Se conserva el nombre para no romper
  * importaciones históricas, pero lanza siempre.
  */
 export async function publishActiveSession(_config?: SessionConfig, _patient?: Patient, _sessionId?: string): Promise<never> {
-  throw new Error("publishActiveSession está retirada: usa publicarSesionClinica (app/sessionPublish.ts).");
+  throw new Error("publishActiveSession está retirada: usa publicarSesionClinica (app/services/sessionPublish.ts).");
 }
 
 // ── DISPOSITIVOS VR (vinculación Quest) ───────────────────────────────────────

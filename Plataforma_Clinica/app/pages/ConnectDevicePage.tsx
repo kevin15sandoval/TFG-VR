@@ -1,16 +1,16 @@
-// Publicación de la sesión en una Quest (PR6 web). Usa publicarSesionClinica (app/sessionPublish.ts) -> publicarSesionEnDispositivo:
+// Publicación de la sesión en una Quest (PR6 web). Usa publicarSesionClinica (app/services/sessionPublish.ts) -> publicarSesionEnDispositivo:
 // la Quest recibe SOLO el pid opaco y el alias (nunca el nombre ni el id de Firestore) y se sigue el estado REAL del registro
 // (pendiente -> en curso -> resultado). Sustituye al camino antiguo publishActiveSession (ruta raíz sesion_activa/current).
 import { useState, useEffect, useRef } from "react";
 import { ArrowLeft, Headset, Activity, X, Loader2, RotateCcw, ArrowRight, AlertTriangle, CheckCircle } from "lucide-react";
 import { doc, onSnapshot } from "firebase/firestore";
-import type { Patient, SessionConfig } from "../types";
+import type { Patient, SessionConfig } from "../domain/types";
 import { Card, Badge, AvatarIcon } from "../components/shared";
 import { cx } from "../utils/helpers";
 import { MINIGAMES } from "../config/gameConfig";
-import { db } from "../firebase";
-import { dispositivos, estadoVista, type DispositivoVista, type RegistroVista } from "../devicesService";
-import { publicarSesionClinica } from "../sessionPublish";
+import { db } from "../services/firebase";
+import { dispositivos, estadoVista, type DispositivoVista, type RegistroVista } from "../services/devicesService";
+import { publicarSesionClinica } from "../services/sessionPublish";
 
 interface ConnectDevicePageProps {
   config: SessionConfig;

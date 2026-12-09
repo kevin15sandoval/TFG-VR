@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import type { Patient, SessionRecord, Screen } from "../types";
-import { subscribePatients, subscribeSessions, seedIfEmpty } from "../db";
+import type { Patient, SessionRecord, Screen } from "../domain/types";
+import { subscribePatients, subscribeSessions, seedIfEmpty } from "../services/db";
 
 export function useAppState() {
   const [patients, setPatients] = useState<Patient[]>([]);

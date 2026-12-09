@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle, AlertTriangle, Loader2, Headset, ShieldAlert, SearchX, History as HistoryIcon, RotateCcw } from "lucide-react";
-import type { Patient } from "../types";
+import type { Patient } from "../domain/types";
 import { Card } from "../components/shared";
-import { subscribeSessionResult } from "../db";
-import { pacienteDeSesion, sesionCoincideConEsperado, TEXTO_SESION_AMBIGUA } from "../patientIdentity";
+import { subscribeSessionResult } from "../services/db";
+import { pacienteDeSesion, sesionCoincideConEsperado, TEXTO_SESION_AMBIGUA } from "../domain/patientIdentity";
 import {
   buildResultsView, deriveResultsStatus, pickSessionDoc, NOT_AVAILABLE,
   type ResultsTarget,
